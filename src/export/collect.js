@@ -1,0 +1,107 @@
+/**
+ * 采集：通过 Surge HTTP API 读取当前配置各段、策略组解析结果，并下载外部策略组列表与规则集内容。
+ */
+import { K, api, hdr, httpGet, now, pool, sread, swrite } from '../runtime/env.js';
+import { getGP } from '../surge/model.js';
+import { parseGroupLine, parseRule, parseRulesetText } from '../surge/parse.js';
+import { hasOwn, hash, isComment, lines, maskUrl, unq } from '../util/text.js';
+import { fmtTime } from '../util/time.js';
+
+/** 需要读取的配置段。 */
+export const NEED_SECTIONS = /^(General|Proxy|Proxy Group|Rule|Host|URL Rewrite|Header Rewrite|Body Rewrite|Map Local|Script|SSID Setting|MITM|Keystore|WireGuard .+|Ruleset .+)$/;
+
+/** 轻量签名：各段版本、外部资源更新时间、策略组解析结果。任何一项变化都需要重新生成。 */
+export async function lightSig() {
+  const r = await Promise.all([api('GET', '/v1/profiles/sections'), api('GET', '/v1/external_resources'), api('GET', '/v1/policy_groups')]);
+  const secs = r[0], res = r[1], pg = r[2];
+  if (!secs || !Array.isArray(secs.sections)) throw new Error('读取配置段列表失败');
+  if (!pg || typeof pg !== 'object') throw new Error('读取策略组信息失败');
+  const defs = ((res && res.defines) || []).filter(d => d.type !== 'script');
+  // 只读段（例如由 #!include 引入）没有 revision，用内容哈希判断是否变化
+  const ro = secs.sections.filter(s => s.revision == null && s.exists !== false && NEED_SECTIONS.test(s.section));
+  const roHash = {};
+  await Promise.all(ro.map(s => api('GET', '/v1/profiles/section', { name: s.section }).then(x => { roHash[s.section] = hash((x && x.content) || ''); })));
+  const sp = secs.sections.map(s => [s.section, s.revision, s.lines, s.exists, roHash[s.section] || ''].join('|')).join('\n');
+  const rp = defs.map(d => d.path + '|' + (d.updatedAt || 0) + '|' + (d.ready ? 1 : 0)).sort().join('\n');
+  return { sig: hash(sp + '\n#\n' + rp + '\n#\n' + JSON.stringify(pg)), secs: secs.sections, defs, groups: pg };
+}
+
+/** 带缓存地下载外部地址：Surge 侧 updatedAt 变化、缓存过期或强制时才重新下载；失败时使用缓存。 */
+export async function cachedFetch(url, def, opt) {
+  const key = K.cache + hash(url);
+  const c = sread(key);
+  const surgeAt = (def && def.updatedAt) || 0;
+  const fresh = c && !opt.force && now() - c.at < (opt.maxAge || 3 * 86400) && (!surgeAt || c.surgeAt === surgeAt);
+  if (fresh) return c;
+  const r = await httpGet(url, { policy: opt.policy, timeout: 30 });
+  if (r.ok && r.text.trim()) {
+    const v = { at: now(), surgeAt, text: r.text, userinfo: hdr(r.headers, 'subscription-userinfo') || null };
+    swrite(key, v);
+    return v;
+  }
+  if (c) { c.stale = r.error || '内容为空'; return c; }
+  return { failed: r.error || '内容为空' };
+}
+
+function rulesetRefs(rules) {
+  const out = [];
+  const walk = r => {
+    if ((r.type === 'RULE-SET' || r.type === 'DOMAIN-SET') && /^https?:\/\//i.test(r.value || '')) out.push({ url: r.value, domainSet: r.type === 'DOMAIN-SET' });
+    (r.subs || []).forEach(walk);
+  };
+  rules.forEach(walk);
+  return out;
+}
+
+/** 采集生成所需的全部输入。 */
+export async function collect(ls, opts = {}) {
+  const warn = [];
+  const sections = {};
+  const wanted = ls.secs.filter(s => NEED_SECTIONS.test(s.section) && s.exists !== false);
+  await pool(wanted, 8, async s => {
+    const r = await api('GET', '/v1/profiles/section', { name: s.section });
+    if (!r || typeof r.content !== 'string') throw new Error('读取配置段 [' + s.section + '] 失败');
+    sections[s.section] = r.content.replace(/^\s*\[[^\]\n]+\]\s*\n/, '');
+  });
+  const sectionOrder = ls.secs.map(s => s.section).filter(n => hasOwn(sections, n));
+  const defByPath = {};
+  ls.defs.forEach(d => { defByPath[d.path] = d; });
+
+  // 外部策略组
+  const extGroups = [];
+  for (const ln of lines(sections['Proxy Group'])) {
+    if (isComment(ln)) continue;
+    const g = parseGroupLine(ln);
+    const pp = g && getGP(g, 'policy-path');
+    if (pp) extGroups.push({ name: g.name, url: unq(pp) });
+  }
+  const externalLists = {};
+  const userinfos = [];
+  await pool(extGroups, 4, async gi => {
+    if (!/^https?:\/\//i.test(gi.url)) { warn.push('外部策略组「' + gi.name + '」引用本地文件，脚本无法读取'); return; }
+    const c = await cachedFetch(gi.url, defByPath[gi.url], { policy: 'DIRECT', force: opts.forceExternal, maxAge: 86400 });
+    if (c.failed) { warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.failed + '）'); return; }
+    if (c.stale) warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.stale + '），已使用 ' + fmtTime(c.at) + ' 的缓存');
+    externalLists[gi.name] = { text: c.text };
+    if (c.userinfo) userinfos.push(c.userinfo);
+  });
+
+  // 规则集：[Rule] 段与内联规则集引用的远程规则集，以及规则集里再引用的规则集（最多 8 层）
+  const rulesets = {};
+  const seen = {};
+  let queue = rulesetRefs(lines(sections['Rule']).filter(l => !isComment(l)).map(l => parseRule(l, true)).filter(Boolean));
+  for (const n of Object.keys(sections)) if (/^Ruleset\s/.test(n)) queue = queue.concat(rulesetRefs(parseRulesetText(sections[n])));
+  for (let depth = 0; depth < 8 && queue.length; depth++) {
+    const batch = queue.filter(x => !seen[x.url] && (seen[x.url] = true));
+    const next = [];
+    await pool(batch, 16, async x => {
+      const c = await cachedFetch(x.url, defByPath[x.url], { maxAge: 3 * 86400, force: opts.forceRulesets });
+      if (c.failed) { warn.push('规则集 ' + maskUrl(x.url) + ' 下载失败（' + c.failed + '）'); return; }
+      rulesets[x.url] = { text: c.text };
+      if (!x.domainSet) rulesetRefs(parseRulesetText(c.text)).forEach(y => next.push(y));
+    });
+    queue = next;
+  }
+  const userinfo = extGroups.length === 1 && userinfos.length === 1 ? String(userinfos[0]) : null;
+  return { input: { sections, sectionOrder, resolvedGroups: ls.groups, externalLists, rulesets }, warn, userinfo, externalCount: extGroups.length };
+}

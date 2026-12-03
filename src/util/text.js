@@ -1,0 +1,123 @@
+// ───────────────────────────── 基础工具 ─────────────────────────────
+
+/** 按分隔符切分，忽略引号内和括号内的分隔符；引号内支持 \" 与 \\ 转义。 */
+export function splitTop(s, sep) {
+  sep = sep || ',';
+  const out = [];
+  let cur = '', depth = 0, inQ = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inQ) {
+      if (c === '\\' && i + 1 < s.length && (s[i + 1] === '"' || s[i + 1] === '\\')) { cur += c + s[i + 1]; i++; continue; }
+      if (c === '"') inQ = false;
+      cur += c;
+      continue;
+    }
+    if (c === '"') { inQ = true; cur += c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    if (c === sep && depth === 0) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out.map(x => x.trim());
+}
+
+/** 去掉首尾空白与成对引号，并还原 \" \\ 转义。 */
+export function unq(s) {
+  s = String(s == null ? '' : s).trim();
+  if (s.length >= 2 && s[0] === '"' && s[s.length - 1] === '"') {
+    return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  }
+  return s;
+}
+
+/** 加双引号，并转义其中的 \ 与 "（unq 的逆操作）。 */
+export function quote(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
+
+/** 需要时给 Surge 的值加引号。控制字符（换行等）无法写在一行定义里，替换为空格。 */
+export function q(s) {
+  s = String(s).replace(/[\u0000-\u001f\u007f]/g, ' ');
+  return /^[A-Za-z0-9_.:\/@+\-*?=]+$/.test(s) ? s : quote(s);
+}
+
+/** 策略名在分组成员里的写法：只有简单名称不加引号。 */
+export function qName(s) {
+  s = String(s);
+  return /^[A-Za-z0-9_\-.]+$/.test(s) ? s : quote(s);
+}
+
+export function isComment(line) {
+  const t = line.trim();
+  return t === '' || t[0] === '#' || t.startsWith('//') || t[0] === ';';
+}
+export function lines(text) { return String(text || '').split(/\r?\n/); }
+export function bool(v) { return /^(true|1|on|yes)$/i.test(String(v).trim()); }
+export function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+/** 64 位 FNV-1a（两个 32 位拼接），用于缓存键、ETag 与变化检测。 */
+export function hash(str) {
+  str = String(str);
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 ^= c; h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= c; h2 = Math.imul(h2, 0x01000193 + 2) >>> 0; h2 ^= h1 >>> 7;
+  }
+  return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + (h2 >>> 0).toString(16)).slice(-8);
+}
+
+/** 打码显示地址：只保留协议和主机。 */
+export function maskUrl(u) {
+  const m = /^(\w+:\/\/)([^\/?#]+)/.exec(String(u));
+  return m ? m[1] + m[2] + '/…' : (String(u).length > 24 ? String(u).slice(0, 12) + '…' : String(u));
+}
+
+/** 中文域名等非 ASCII 域名转 punycode（RFC 3492）。 */
+export function punycodeLabel(label) {
+  const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
+  const input = Array.from(label).map(c => c.codePointAt(0));
+  let n = 128, delta = 0, bias = 72, output = '';
+  const basic = input.filter(c => c < 128);
+  output = basic.map(c => String.fromCharCode(c)).join('');
+  let h = basic.length;
+  const b = h;
+  if (b > 0) output += '-';
+  const adapt = (d, numPoints, first) => {
+    d = first ? Math.floor(d / damp) : d >> 1;
+    d += Math.floor(d / numPoints);
+    let k = 0;
+    while (d > ((base - tMin) * tMax) >> 1) { d = Math.floor(d / (base - tMin)); k += base; }
+    return k + Math.floor(((base - tMin + 1) * d) / (d + skew));
+  };
+  const digit = d => String.fromCharCode(d + 22 + 75 * (d < 26));
+  while (h < input.length) {
+    let m = Infinity;
+    for (const c of input) if (c >= n && c < m) m = c;
+    delta += (m - n) * (h + 1);
+    n = m;
+    for (const c of input) {
+      if (c < n) delta++;
+      if (c === n) {
+        let qq = delta;
+        for (let k = base; ; k += base) {
+          const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
+          if (qq < t) break;
+          output += digit(t + ((qq - t) % (base - t)));
+          qq = Math.floor((qq - t) / (base - t));
+        }
+        output += digit(qq);
+        bias = adapt(delta, h + 1, h === b);
+        delta = 0;
+        h++;
+      }
+    }
+    delta++; n++;
+  }
+  return 'xn--' + output;
+}
+export function toAsciiDomain(d) {
+  d = String(d);
+  if (/^[\x00-\x7f]*$/.test(d)) return d.toLowerCase();
+  return d.split('.').map(l => (/^[\x00-\x7f]*$/.test(l) ? l.toLowerCase() : punycodeLabel(l.toLowerCase()))).join('.');
+}

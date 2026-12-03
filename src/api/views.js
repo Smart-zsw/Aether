@@ -1,0 +1,224 @@
+/**
+ * 管理页各页面的数据快照（JSON）。只输出页面需要的字段：机场订阅地址经过遮盖，不包含生成的配置正文、
+ * 管理密钥与已启用的两步验证密钥（只有设置过程中尚未确认的密钥会返回给页面用于显示二维码）。
+ */
+import { K, loadEvents, now, sread, surgeInfo } from '../runtime/env.js';
+import { publicAdminPath, readSettings } from '../runtime/settings.js';
+import { TARGETS } from '../targets/registry.js';
+import { publicOrigin, subBase } from '../http/serve.js';
+import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, managedIndex, REFRESH_INTERVAL } from '../subscriptions/index.js';
+import { uaOf, uaPresetOf } from '../subscriptions/ua.js';
+import { nodeToSurge } from '../nodes/produce/surge.js';
+import { applyOperators } from '../nodes/ops/index.js';
+import { loadMeta } from '../export/publish.js';
+import { trafficFromInfo } from '../subscriptions/traffic.js';
+import { maskUrl } from '../util/text.js';
+import { ruleLabel } from '../shared/rule-defs.js';
+import { listSessions } from '../auth/session.js';
+import { otpauthUri } from '../auth/otp.js';
+import { VERSION } from '../version.js';
+
+const HOMEPAGE = 'https://github.com/Smart-zsw/Aether';
+const TRAFFIC_ALERT = 0.8, EXPIRE_ALERT_DAYS = 7;
+
+/** 管理页的公网入口地址；未开启或未设置订阅域名时为空。 */
+export function publicAdminUrl(args) {
+  const path = publicAdminPath();
+  return path && args.host ? publicOrigin(args) + path : '';
+}
+
+/** 发布状态：ok、failing（最新更改未通过校验）、busy（正在生成）、none（尚未发布）。cur 为发布元数据里的当前版本。 */
+function publishState(cur) {
+  const st = sread(K.state) || {}, lock = sread(K.lock);
+  const reasons = st.lastReasons || [];
+  const state = lock && now() - lock.at < 290 ? 'busy' : !cur ? 'none' : reasons.length ? 'failing' : 'ok';
+  return { state, at: cur ? cur.at : 0, reasons, lastRunAt: st.lastRunAt || 0, why: st.why || '' };
+}
+
+/**
+ * 订阅摘要。列表、总览只读订阅的小摘要（见 subSummaryOf）；只有摘要生成后筛选规则又变了（infoKey 不同）时，
+ * 才读取完整的节点数据按当前规则重算分布。详情页已读取完整数据，直接传入算好的 mix。
+ */
+function subSummary(s, infoKey, mix) {
+  const m = subSummaryOf(s.id);
+  if (!mix && m.infoKey === infoKey) mix = m.mix;
+  if (!mix) { const nodes = subData(s.id).nodes || []; mix = mixOf(nodes, nodeFacts(nodes, JSON.parse(infoKey))); }
+  return Object.assign({}, mix, {
+    id: s.id, name: s.name, url: maskUrl(s.url), enabled: s.enabled !== false, autoUpdate: isAutoUpdate(s),
+    nodes: m.count, downloaded: m.downloaded, error: m.error, at: m.at, tryAt: m.tryAt,
+    stale: isAutoUpdate(s) && !!m.at && now() - m.at > REFRESH_INTERVAL * 2,
+    format: m.format, traffic: trafficFromInfo(m.userinfo, m.nameInfo, s.manual), manual: s.manual || null, ops: (s.ops || []).length,
+    uaPreset: uaPresetOf(s), ua: uaPresetOf(s) === 'custom' ? s.ua : '', tag: s.tag == null ? null : s.tag, tagText: tagOf(s),
+  });
+}
+
+function alerts(subs, pub, ss) {
+  const out = [];
+  if (pub.state === 'failing') out.push({ level: 'bad', text: '最新更改未通过校验，客户端仍在使用上一版本', to: '/publish' });
+  if (ss.error) out.push({ level: 'bad', text: '节点写入 Surge 配置失败：' + ss.error, to: '/subscriptions' });
+  for (const s of subs) {
+    if (!s.enabled) continue;
+    if (s.error) out.push({ level: 'bad', text: '「' + s.name + '」下载失败：' + s.error, to: '/subscriptions/' + s.id });
+    else if (s.stale) out.push({ level: 'warn', text: '「' + s.name + '」已超过两天未成功更新', to: '/subscriptions/' + s.id });
+    const t = s.traffic;
+    if (t && t.total && t.used / t.total >= TRAFFIC_ALERT) out.push({ level: 'warn', text: '「' + s.name + '」流量已用 ' + Math.round((t.used / t.total) * 100) + '%', to: '/subscriptions/' + s.id });
+    if (t && t.expire) {
+      const days = Math.ceil((t.expire - now()) / 86400);
+      if (days <= EXPIRE_ALERT_DAYS) out.push({ level: days <= 0 ? 'bad' : 'warn', text: days <= 0 ? '「' + s.name + '」已到期' : '「' + s.name + '」' + days + ' 天后到期', to: '/subscriptions/' + s.id });
+    }
+  }
+  return out;
+}
+
+function targetsInfo(args, settings, cur) {
+  const pulls = sread(K.pulls) || {};
+  const c = (cur && cur.counts) || {};
+  const nodes = { surge: c.nodes, clash: c.mNodes, v2ray: c.vNodes };
+  return TARGETS.map(t => {
+    const url = args.host && settings.token ? subBase(args, settings.token) + t.file : '';
+    return {
+      id: t.id, title: t.title, desc: t.desc, file: t.file, url,
+      importLink: url && t.importLink ? t.importLink(url) : '', importLabel: t.importLabel || '',
+      nodes: nodes[t.id] == null ? null : nodes[t.id], pull: pulls[t.id] || null,
+    };
+  });
+}
+
+/** 下一次每日更新（Surge 所在设备的 1:00，与定时任务一致）的 Unix 秒。 */
+function nextDailyAt() {
+  const t = new Date();
+  const next = new Date(t);
+  next.setHours(1, 0, 0, 0);
+  if (next <= t) next.setDate(next.getDate() + 1);
+  return Math.floor(next.getTime() / 1000);
+}
+
+export function overviewView(args) {
+  const settings = readSettings();
+  const info = infoKeyOf(activeInfoArgs(settings));
+  const subs = loadSubs().map(s => subSummary(s, info));
+  const ss = sread(K.subState) || {};
+  const cur = loadMeta().cur;
+  const pub = publishState(cur);
+  return {
+    surge: surgeInfo(), rules: (settings.globalOps || []).length + subs.reduce((a, s) => a + s.ops, 0),
+    subs, targets: targetsInfo(args, settings, cur),
+    pipeline: { globalOps: (settings.globalOps || []).filter(o => !o.disabled).length, written: ss.count || 0, skipped: (ss.skipped || []).length, syncedAt: ss.at || 0, error: ss.error || '' },
+    publish: pub, alerts: alerts(subs, pub, ss), host: args.host, nextDailyAt: nextDailyAt(),
+  };
+}
+
+export function subsView() {
+  const info = infoKeyOf(activeInfoArgs());
+  return { subs: loadSubs().map(s => subSummary(s, info)) };
+}
+
+export function subView(id) {
+  const s = loadSubs().find(x => x.id === id);
+  if (!s) return null;
+  const d = subData(s.id);
+  const opts = surgeProduceOpts();
+  const infoArgs = activeInfoArgs();
+  // 详情页本来就要逐个列出节点：一次遍历同时得到节点表与分布统计
+  const all = d.nodes || [];
+  const facts = nodeFacts(all, infoArgs);
+  const nodes = all.map((n, i) => ({ name: n.name, type: n.type, server: n.server, port: n.port, region: facts[i].region, surge: nodeToSurge(n, opts).skip || '', info: facts[i].info }));
+  return Object.assign(subSummary(s, infoKeyOf(infoArgs), mixOf(all, facts)), {
+    uaString: uaOf(s, d.uaUsed), uaUsed: d.uaUsed || '', nodeList: nodes,
+    parseErrors: d.parseErrors || [], parseErrorCount: d.parseErrorCount || 0,
+  });
+}
+
+export function clientsView(args) {
+  const settings = readSettings();
+  return { host: args.host, targets: targetsInfo(args, settings, loadMeta().cur) };
+}
+
+export function publishView() {
+  const meta = loadMeta(), cur = meta.cur;
+  const pub = publishState(cur);
+  return Object.assign(pub, {
+    forced: !!(cur && cur.forced), counts: cur ? cur.counts : null, minCore: cur ? cur.minCore : '',
+    externalCount: cur ? cur.externalCount || 0 : 0, prevAt: meta.prevAt || 0, pendingAt: meta.pendingAt || 0,
+    hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.warn) || []),
+    report: (cur && cur.report) || null,
+  });
+}
+
+export function settingsView(args, ctx) {
+  const s = readSettings();
+  const p = s.totpPending;
+  return {
+    exportSecrets: !!s.exportSecrets, publicEnabled: !!(s.publicAdmin && s.publicAdmin.enabled), publicUrl: publicAdminUrl(args), host: args.host, mode: ctx.mode,
+    totp: !!s.totpSecret, totpPending: p && now() - p.at < 600 ? { secret: p.secret, uri: otpauthUri(p.secret, args.host || 'Aether') } : null,
+    sessions: listSessions().map(x => Object.assign(x, { current: !!(ctx.session && ctx.session.id === x.id) })),
+    version: VERSION, homepage: HOMEPAGE,
+  };
+}
+
+/** 规则所在的范围列表：全局与各订阅。 */
+export function scopesView() {
+  const st = readSettings();
+  return {
+    scopes: [{ id: 'g', name: '全局', ops: st.globalOps || [] }]
+      .concat(loadSubs().map(s => ({ id: 's.' + s.id, name: s.name, ops: s.ops || [], tag: tagOf(s), enabled: s.enabled !== false, downloaded: subSummaryOf(s.id).downloaded }))),
+  };
+}
+
+const TRACE_LIMIT = 1000;
+
+/**
+ * 每个输入节点的去向：{from, to, removedBy, surge}。removedBy 为移除它的规则名称，保留时为空；
+ * names 为输入名称，r 为 applyOperators 的结果，finalNames 为最终名称（与 r.nodes 一一对应），labelOf(序号) 给出规则名称。
+ */
+function traceOf(names, r, finalNames, labelOf, surgeOf) {
+  const out = names.map(n => ({ from: n, to: '', removedBy: '', surge: '' }));
+  for (const st of r.steps) for (const i of st.removedIdx || []) if (out[i] && !out[i].removedBy) out[i].removedBy = labelOf(st.index);
+  r.origins.forEach((i, k) => { if (out[i]) { out[i].to = finalNames[k]; out[i].surge = surgeOf(k); } });
+  for (const x of out) if (!x.to && !x.removedBy) x.removedBy = '规则执行结果';
+  return out.slice(0, TRACE_LIMIT);
+}
+
+const stepView = st => ({
+  index: st.index, type: st.type, before: st.before, after: st.after, error: st.error || '',
+  removed: (st.removed || []).slice(0, 50), removedCount: (st.removed || []).length,
+  renamed: (st.renamed || []).slice(0, 20), renamedCount: (st.renamed || []).length,
+});
+
+/** 用尚未保存的规则预览处理结果。scope 为 'g' 或 's.<id>'，ops 为规则列表。 */
+export function previewView(scope, ops) {
+  const opts = surgeProduceOpts();
+  if (scope === 'g') {
+    const r = runPipeline(loadSubs(), Object.assign({}, readSettings(), { globalOps: ops }));
+    const input = r.merged.length;
+    const skip = new Map(r.skipped.map(x => [x.name, x.reason]));
+    const finalNames = r.nodes.map(n => n.name);
+    return {
+      input, steps: r.globalSteps.map(stepView),
+      trace: traceOf(r.merged.map(n => n.name), { steps: r.globalSteps, origins: r.globalOrigins }, finalNames, i => (i + 1) + '. ' + ruleLabel(ops[i] && ops[i].type), k => skip.get(finalNames[k]) || ''),
+      nodes: r.lines.map(x => ({ name: x.name, type: x.node.type })).concat(r.skipped.map(x => ({ name: x.name, surge: x.reason }))),
+    };
+  }
+  const s = loadSubs().find(x => 's.' + x.id === scope);
+  if (!s) return null;
+  const d = subData(s.id);
+  if (!d.nodes) return { input: 0, steps: [], nodes: [], notDownloaded: true };
+  const r = applyOperators(withSource(d.nodes, s), subOps(Object.assign({}, s, { ops })), { target: 'Surge' });
+  const surge = r.nodes.map(n => nodeToSurge(n, opts).skip || '');
+  return {
+    input: d.nodes.length,
+    trace: traceOf(d.nodes.map(n => n.name), r, r.nodes.map(n => n.name), i => (i + 1) + '. ' + ruleLabel(ops[i] && ops[i].type), k => surge[k]),
+    steps: r.steps.map(stepView),
+    nodes: r.nodes.map((n, k) => ({ name: n.name, type: n.type, surge: surge[k] })),
+  };
+}
+
+/** 活动记录，最新的在前。 */
+export function eventsView() {
+  return { events: loadEvents().slice().reverse() };
+}
+
+/** 已写入 Surge 的节点（供全局搜索）：名称、协议与来源订阅。 */
+export function nodesView() {
+  return { nodes: managedIndex().filter(n => n.type) };
+}

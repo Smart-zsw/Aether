@@ -1,0 +1,210 @@
+import { hasOwn, isComment, lines, q, quote, splitTop, unq } from '../util/text.js';
+
+// ───────────────────────────── Surge 配置解析 ─────────────────────────────
+
+export const BUILTIN = {
+  DIRECT: 'DIRECT', REJECT: 'REJECT', 'REJECT-DROP': 'REJECT-DROP', 'REJECT-NO-DROP': 'REJECT-NO-DROP',
+  'REJECT-TINYGIF': 'REJECT-TINYGIF', CELLULAR: 'CELLULAR', 'CELLULAR-ONLY': 'CELLULAR-ONLY', HYBRID: 'HYBRID', 'NO-HYBRID': 'NO-HYBRID',
+};
+export function builtinName(name) {
+  const u = String(name).toUpperCase();
+  return hasOwn(BUILTIN, u) ? u : null;
+}
+
+/** 把整段配置文本切成 {段名: 文本}。 */
+export function splitSections(text) {
+  const out = {}, order = [];
+  let cur = null, buf = [];
+  const flush = () => { if (cur !== null) { out[cur] = (out[cur] ? out[cur] + '\n' : '') + buf.join('\n'); } buf = []; };
+  for (const ln of lines(text)) {
+    const m = /^\s*\[([^\]]+)\]\s*$/.exec(ln);
+    if (m) { flush(); cur = m[1].trim(); if (!order.includes(cur)) order.push(cur); continue; }
+    if (cur !== null) buf.push(ln);
+  }
+  flush();
+  out.__order = order;
+  return out;
+}
+
+/** [General] 一类 key = value 的段。返回有序数组。 */
+export function parseKV(text) {
+  const out = [];
+  for (const ln of lines(text)) {
+    if (isComment(ln)) continue;
+    const i = ln.indexOf('=');
+    if (i < 0) continue;
+    out.push({ key: ln.slice(0, i).trim(), value: ln.slice(i + 1).trim(), raw: ln });
+  }
+  return out;
+}
+export function kvGet(kvs, key) { for (let i = kvs.length - 1; i >= 0; i--) if (kvs[i].key === key) return kvs[i].value; return undefined; }
+
+export const NO_ADDRESS_TYPES = { direct: 1, reject: 1, 'reject-drop': 1, 'reject-no-drop': 1, 'reject-tinygif': 1, wireguard: 1, tailscale: 1, external: 1 };
+export const POSITIONAL_AUTH_TYPES = { http: 1, https: 1, socks5: 1, 'socks5-tls': 1, ssh: 1 };
+
+/**
+ * 切出「名称 = 内容」里的名称与内容。名称可以用双引号包裹（其中可含 = 并以 \" \\ 转义），
+ * 与 proxyNameForLine 的写法互逆。
+ */
+export function splitNameLine(line) {
+  const s = String(line);
+  const lead = s.length - s.trimStart().length;
+  if (s[lead] === '"') {
+    for (let j = lead + 1; j < s.length; j++) {
+      if (s[j] === '\\') { j++; continue; }
+      if (s[j] === '"') {
+        const rest = s.slice(j + 1);
+        const e = rest.indexOf('=');
+        if (e < 0 || rest.slice(0, e).trim()) return null;
+        return { name: unq(s.slice(lead, j + 1)), body: rest.slice(e + 1) };
+      }
+    }
+    return null;
+  }
+  const i = s.indexOf('=');
+  return i < 0 ? null : { name: unq(s.slice(0, i)), body: s.slice(i + 1) };
+}
+
+/** 解析一行 [Proxy] 定义。 */
+export function parseProxyLine(line) {
+  const nl = splitNameLine(line);
+  if (!nl) return null;
+  const name = nl.name;
+  const toks = splitTop(nl.body);
+  if (!toks.length || !toks[0]) return null;
+  const type = toks[0].toLowerCase();
+  const p = { name, type, server: null, port: null, params: [], positional: [], raw: line.trim() };
+  let k = 1;
+  if (!NO_ADDRESS_TYPES[type]) {
+    p.server = unq(toks[1] || '');
+    p.port = parseInt(unq(toks[2] || ''), 10);
+    k = 3;
+  }
+  for (; k < toks.length; k++) {
+    const t = toks[k];
+    if (!t) continue;
+    const e = t.indexOf('=');
+    if (e > 0 && /^[A-Za-z][A-Za-z0-9_-]*$/.test(t.slice(0, e).trim())) p.params.push([t.slice(0, e).trim().toLowerCase(), unq(t.slice(e + 1))]);
+    else p.positional.push(unq(t));
+  }
+  if (POSITIONAL_AUTH_TYPES[type] && p.positional.length >= 2) {
+    if (getParam(p, 'username') === undefined) p.params.push(['username', p.positional[0]]);
+    if (getParam(p, 'password') === undefined) p.params.push(['password', p.positional[1]]);
+  }
+  return p;
+}
+export function getParam(p, k) { for (let i = p.params.length - 1; i >= 0; i--) if (p.params[i][0] === k) return p.params[i][1]; return undefined; }
+export function setParam(p, k, v) {
+  for (const kv of p.params) if (kv[0] === k) { kv[1] = v; return; }
+  p.params.push([k, v]);
+}
+
+/** 把 parseProxyLine 形式的对象（{name, type, server, port, params}）写回 Surge 的一行。 */
+export function proxyToLine(p) {
+  const parts = [p.type];
+  if (!NO_ADDRESS_TYPES[p.type]) { parts.push(q(p.server)); parts.push(String(p.port)); }
+  for (const [k, v] of p.params) parts.push(k + '=' + q(v));
+  return proxyNameForLine(p.name) + ' = ' + parts.join(', ');
+}
+/** 名称在行首的写法：含 = , " 、首尾空白，或会被当成注释（与读取时的 isComment 一致）时加引号，否则整行会被误读。 */
+export function proxyNameForLine(n) {
+  return /[=,"]/.test(n) || n !== n.trim() || isComment(n) ? quote(n) : n;
+}
+
+export const GROUP_PARAM_KEYS = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
+  'external-policy-modifier', 'external-policy-name-prefix', 'interval', 'tolerance', 'timeout', 'evaluate-before-use', 'persistent',
+  'policy-priority', 'hidden', 'no-alert', 'icon-url', 'category', 'underlying-proxy', 'url', 'max-timeout', 'default', 'cellular']);
+
+/** 解析一行 [Proxy Group]。 */
+export function parseGroupLine(line) {
+  const nl = splitNameLine(line);
+  if (!nl) return null;
+  const name = nl.name;
+  const toks = splitTop(nl.body);
+  const type = (toks[0] || '').toLowerCase().trim();
+  const g = { name, type, members: [], params: [], subnet: [], raw: line.trim() };
+  for (let k = 1; k < toks.length; k++) {
+    const t = toks[k];
+    if (!t) continue;
+    if (t[0] === '"') { g.members.push(unq(t)); continue; }
+    const e = t.indexOf('=');
+    if (e > 0) {
+      const key = t.slice(0, e).trim();
+      const lk = key.toLowerCase();
+      if (type === 'subnet' || type === 'ssid') {
+        if (lk === 'default') g.params.push(['default', unq(t.slice(e + 1))]);
+        else if (GROUP_PARAM_KEYS.has(lk)) g.params.push([lk, unq(t.slice(e + 1))]);
+        else g.subnet.push([key, unq(t.slice(e + 1))]);
+        continue;
+      }
+      if (GROUP_PARAM_KEYS.has(lk) || /^[a-z][a-z0-9-]*$/.test(key)) { g.params.push([lk, unq(t.slice(e + 1))]); continue; }
+    }
+    g.members.push(unq(t));
+  }
+  return g;
+}
+
+export const LOGICAL = { AND: 1, OR: 1, NOT: 1 };
+/** 解析规则。withPolicy=false 用于规则集文件中的行。 */
+export function parseRule(line, withPolicy) {
+  if (withPolicy === undefined) withPolicy = true;
+  const toks = splitTop(line.trim());
+  const type = (toks[0] || '').trim().toUpperCase();
+  if (!type) return null;
+  const r = { type, value: null, policy: null, opts: [], subs: null, raw: line.trim() };
+  if (type === 'FINAL') {
+    r.policy = unq(toks[1] || '');
+    r.opts = toks.slice(2).map(unq).filter(Boolean);
+    return r;
+  }
+  r.value = unq(toks[1] || '');
+  let k = 2;
+  if (withPolicy) { r.policy = unq(toks[2] || ''); k = 3; }
+  r.opts = toks.slice(k).map(unq).filter(Boolean);
+  if (LOGICAL[type]) {
+    r.subs = parseLogicalBody(toks[1] || '');
+    r.value = null;
+  }
+  return r;
+}
+
+export function parseLogicalBody(body) {
+  let s = body.trim();
+  if (s[0] === '(' && s[s.length - 1] === ')') s = s.slice(1, -1).trim();
+  const items = splitTop(s);
+  return items.filter(Boolean).map(it => {
+    let t = it.trim();
+    if (t[0] === '(' && t[t.length - 1] === ')') t = t.slice(1, -1);
+    return parseRule(t, false);
+  });
+}
+
+/** 规则集文件 → 规则数组（不带策略）。 */
+export function parseRulesetText(text) {
+  const out = [];
+  for (const ln of lines(text)) {
+    if (isComment(ln)) continue;
+    const r = parseRule(ln, false);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
+/** DOMAIN-SET 文件 → 规则数组。 */
+export function parseDomainSetText(text) {
+  const out = [];
+  for (const ln of lines(text)) {
+    if (isComment(ln)) continue;
+    const d = ln.trim().split(/\s+/)[0];
+    if (!d) continue;
+    if (d[0] === '.') out.push({ type: 'DOMAIN-SUFFIX', value: d.slice(1), opts: [], subs: null });
+    else out.push({ type: 'DOMAIN', value: d, opts: [], subs: null });
+  }
+  return out;
+}
+
+/** Surge 内置规则集 LAN（手册：rules/ruleset.md）。 */
+export const LAN_RULESET = [
+  'DOMAIN-SUFFIX,local', 'IP-CIDR,10.0.0.0/8', 'IP-CIDR,172.16.0.0/12', 'IP-CIDR,192.168.0.0/16', 'IP-CIDR,100.64.0.0/10',
+  'IP-CIDR,127.0.0.0/8', 'IP-CIDR,169.254.0.0/16', 'IP-CIDR,224.0.0.0/4', 'IP-CIDR6,::1/128', 'IP-CIDR6,fc00::/7', 'IP-CIDR6,fe80::/10',
+].join('\n');

@@ -1,0 +1,133 @@
+/**
+ * 统一节点模型。
+ *
+ * 节点是一个普通对象，字段命名与 mihomo 的 proxies 配置一致（文档最完整、覆盖协议最多），例如：
+ *   { name, type, server, port, udp, tfo, tls, sni, 'skip-cert-verify', alpn, 'client-fingerprint',
+ *     network, 'ws-opts', 'grpc-opts', 'h2-opts', 'http-opts', 'xhttp-opts', 'reality-opts', ... }
+ * 各解析器只负责把输入转换成这种对象；normalizeNode 统一做类型整理与校验，生成器只读取规范化后的节点。
+ */
+
+import { NODE_TYPES } from './types.js';
+
+export { NODE_TYPES };
+
+/** 各协议的必填字段。tuic 的认证字段视版本而定，单独校验。 */
+const REQUIRED = {
+  ss: ['cipher', 'password'],
+  ssr: ['cipher', 'password', 'obfs', 'protocol'],
+  vmess: ['uuid'],
+  vless: ['uuid'],
+  trojan: ['password'],
+  hysteria2: ['password'],
+  wireguard: ['private-key'],
+  anytls: ['password'],
+  snell: ['psk'],
+  ssh: ['username'],
+  trusttunnel: ['username', 'password'],
+};
+
+const OFF_BY_DEFAULT = ['skip-cert-verify', 'tfo', 'fast-open', 'disable-sni', 'reduce-rtt', 'mptcp'];
+const TLS_BASED = new Set(['trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls']);
+const BOOL_FIELDS = ['udp', 'tfo', 'tls', 'skip-cert-verify', 'disable-sni', 'reduce-rtt', 'fast-open', 'mptcp'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PORTS_RE = /^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$/;
+
+export class NodeError extends Error {}
+
+/** 布尔值归一：接受 true/false/1/0/"true"/"1"/"yes"/"on"。无法判断时返回 undefined。 */
+export function toBool(v) {
+  if (v === true || v === false) return v;
+  if (v === 1 || v === 0) return v === 1;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (['true', '1', 'yes', 'on'].includes(s)) return true;
+    if (['false', '0', 'no', 'off', ''].includes(s)) return false;
+  }
+  return undefined;
+}
+
+export function isUuid(s) { return UUID_RE.test(String(s || '')); }
+
+function cleanName(s) {
+  return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** 节点里任何字符串字段含控制字符（换行等）都拒绝：写进 Surge 等一行一个定义的配置时会变成额外的行。 */
+function hasControlChar(v) {
+  if (typeof v === 'string') return /[\u0000-\u001f\u007f]/.test(v);
+  if (v && typeof v === 'object') return Object.values(v).some(hasControlChar);
+  return false;
+}
+
+/** 去掉值为 undefined / null / '' 的字段、空数组与空对象；嵌套对象（*-opts 等）递归处理。 */
+function prune(o) {
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    if (v === undefined || v === null || v === '') delete o[k];
+    else if (Array.isArray(v)) { if (!v.length) delete o[k]; }
+    else if (typeof v === 'object') { prune(v); if (!Object.keys(v).length) delete o[k]; }
+  }
+  return o;
+}
+
+/**
+ * 规范化并校验节点；不合法时抛出 NodeError（信息为中文原因）。
+ * 默认返回深拷贝，不改动 input；opts.owned 表示 input 归调用方所有、用完即弃（解析器的中间结果、脚本规则返回的副本），
+ * 这时直接在 input 上修改并返回它。
+ */
+export function normalizeNode(input, opts = {}) {
+  if (!input || typeof input !== 'object') throw new NodeError('不是有效的节点对象');
+  const orig = { type: input.type, ports: input.ports !== undefined ? input.ports : input.mport };
+  const n = opts.owned ? input : JSON.parse(JSON.stringify(input));
+  n.type = String(n.type || '').toLowerCase();
+  if (n.type === 'socks') n.type = 'socks5';
+  if (n.type === 'https') { n.type = 'http'; n.tls = true; }
+  if (n.type === 'hy2') n.type = 'hysteria2';
+  if (n.type === 'wg') n.type = 'wireguard';
+  if (!NODE_TYPES.includes(n.type)) throw new NodeError('不支持的协议类型：' + (orig.type || '空'));
+  n.name = cleanName(n.name);
+  n.server = String(n.server == null ? '' : n.server).trim().replace(/^\[(.*)\]$/, '$1');
+  if (!n.server) throw new NodeError('缺少服务器地址');
+  if (/[\s,"'=\[\]]/.test(n.server)) throw new NodeError('服务器地址无效：' + n.server);
+  if (hasControlChar(n)) throw new NodeError('字段中含有换行等控制字符');
+  if (n.port !== undefined && n.port !== null && n.port !== '') {
+    const p = Number(n.port);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) throw new NodeError('端口无效：' + n.port);
+    n.port = p;
+  } else if (!(n.type === 'hysteria2' && n.ports)) {
+    throw new NodeError('缺少端口');
+  }
+  if (n.mport !== undefined && n.ports === undefined) n.ports = n.mport;
+  delete n.mport;
+  if (n.ports !== undefined) {
+    n.ports = String(n.ports).replace(/[;/\s]+/g, ',').replace(/,+/g, ',').replace(/^,|,$/g, '');
+    if (!PORTS_RE.test(n.ports)) throw new NodeError('端口跳跃范围无效：' + orig.ports);
+  }
+  // tcp 是各协议的默认传输，等同于不写
+  if (n.network === 'tcp') delete n.network;
+  for (const f of BOOL_FIELDS) if (n[f] !== undefined) { const b = toBool(n[f]); if (b === undefined) delete n[f]; else n[f] = b; }
+  // 关闭即默认值的开关不保留；这些协议本身基于 TLS，不需要 tls 字段
+  for (const f of OFF_BY_DEFAULT) if (n[f] === false) delete n[f];
+  if (TLS_BASED.has(n.type)) delete n.tls;
+  for (const f of REQUIRED[n.type] || []) if (n[f] === undefined || n[f] === null || n[f] === '') throw new NodeError('缺少必填字段 ' + f);
+  if ((n.type === 'vmess' || n.type === 'vless') && !isUuid(n.uuid)) throw new NodeError('UUID 格式无效');
+  if (n.type === 'vmess') {
+    n.alterId = Number(n.alterId || 0);
+    if (!Number.isInteger(n.alterId) || n.alterId < 0) n.alterId = 0;
+    n.cipher = String(n.cipher || 'auto').toLowerCase();
+  }
+  if (n.type === 'tuic') {
+    if (!n.token && !(n.uuid && n.password)) throw new NodeError('TUIC 缺少 token 或 uuid/password');
+    if (n.uuid && !isUuid(n.uuid)) throw new NodeError('UUID 格式无效');
+  }
+  if (n.type === 'snell') n.version = Number(n.version || 1);
+  if (typeof n.alpn === 'string') n.alpn = n.alpn.split(',').map(s => s.trim()).filter(Boolean);
+  if (n.name === '') n.name = n.type + ' ' + n.server + ':' + (n.port || n.ports);
+  for (const k of ['password', 'uuid', 'psk', 'cipher']) if (typeof n[k] === 'number') n[k] = String(n[k]);
+  return prune(n);
+}
+
+/** 节点的身份键（协议 + 地址 + 端口 + 认证），用于去重。 */
+export function nodeIdentity(n) {
+  return [n.type, String(n.server).toLowerCase(), n.port || n.ports, n.uuid || n.password || n.psk || n['private-key'] || n['auth-str'] || n.token || n.username || ''].join('|');
+}

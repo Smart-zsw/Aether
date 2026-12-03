@@ -1,0 +1,23 @@
+{
+  "name": "aether",
+  "version": "1.0.0",
+  "private": true,
+  "description": "专为 Surge 打造的订阅管理工具",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=26.14.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --dev && node scripts/dev/server.mjs",
+    "test": "node scripts/build.mjs && node --test test/ && node tests/run.cjs && node tests/runtime.cjs"
+  },
+  "devDependencies": {
+    "country-flag-emoji-polyfill": "0.1.10",
+    "esbuild": "0.28.2",
+    "lucide": "1.85.0",
+    "preact": "11.2.0",
+    "yaml": "2.9.1"
+  }
+}

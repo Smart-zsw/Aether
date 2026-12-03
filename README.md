@@ -1,0 +1,176 @@
+<p align="center">
+  <img src="assets/icon.png" alt="Aether" width="112">
+</p>
+
+<h1 align="center">Aether</h1>
+
+<p align="center">专为 Surge 打造的订阅管理工具</p>
+
+<p align="center">
+  <a href="https://github.com/Smart-zsw/Aether/actions/workflows/ci.yml"><img src="https://github.com/Smart-zsw/Aether/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Surge%20for%20Mac-6.12%2B-4352d9.svg" alt="Surge for Mac 6.12+">
+</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> | <a href="#功能">功能</a> | <a href="#支持的协议与客户端">支持的协议与客户端</a> | <a href="#工作原理">工作原理</a> | <a href="#安全">安全</a> | <a href="#开发">开发</a>
+</p>
+
+---
+
+Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不需要服务器、Docker 或其他程序。它以 Surge 为中心：
+
+- **向内**：下载各机场的订阅，统一处理后写进 Surge 当前配置的 `[Proxy]`，和手动添加的节点一样被策略组引用。
+- **向外**：以这份 Surge 配置为唯一来源，转换出其他客户端的配置并提供订阅地址。各设备得到的节点、策略组和规则与本机 Surge 一致。
+
+策略组和规则只在 Surge 里维护，改一处，所有设备跟着更新。
+
+## 功能
+
+- **订阅**：填入地址即可，自动识别格式；默认依次以常见客户端的身份下载，并记住成功的那一种；读取流量与到期时间，也可手动填写；可按订阅开关每日自动更新，下载失败时保留上次的节点。
+- **节点处理**：两级规则（各机场、全局），提供筛选、重命名、旗帜、排序、重名处理、快捷设置与自定义脚本；可拖动排序、停用，编辑时实时预览每一步的结果。默认的三条全局规则（筛选信息条目、添加机场标识、重名处理）都可修改、停用或删除。
+- **分发**：生成 Surge 托管配置、mihomo 完整配置与通用订阅；发布前校验策略组引用、节点数量变化与输出格式，未通过时保留当前版本并发送通知；支持回滚、强制发布与导出报告。
+- **管理页**：浅色与深色主题，适配手机；总览以流向图展示从机场到各客户端的状态；`⌘K`（`Ctrl+K`）搜索页面、操作、订阅与节点；可开启公网入口，支持两步验证。
+
+## 支持的协议与客户端
+
+**订阅格式**：Clash / mihomo YAML、Base64、分享链接（ss、ssr、vmess、vless、trojan、hysteria、hysteria2、tuic、wireguard、anytls、socks、http）、Surge / Loon / Quantumult X 节点写法、sing-box JSON，可混在同一份订阅中；无法识别的行会逐行列出原因。
+
+**协议**：节点先写入 Surge，其他客户端再从 Surge 配置导出，因此 Surge 不支持的协议不会分发到任何客户端。
+
+| 协议 | Surge | Clash（mihomo） | 通用订阅 |
+|---|:---:|:---:|:---:|
+| Shadowsocks、VMess、VLESS、Trojan、Hysteria 2、TUIC、AnyTLS | ✅ | ✅ | ✅ |
+| SOCKS5、HTTP(S) | ✅ | ✅ | ✅ |
+| Snell、TrustTunnel | ✅ | ✅ | — |
+| SSH（密码认证） | ✅ | 🔑 | — |
+| ShadowsocksR、Hysteria、WireGuard | — | — | — |
+
+- Shadowsocks 限 Surge 支持的加密方式与插件（obfs、Shadow TLS）；VLESS 支持 REALITY，Trojan 不支持。
+- 🔑：需在设置中开启「导出含私钥的节点」。
+
+**客户端**：
+
+| 客户端 | 订阅内容 | 状态 |
+|---|---|---|
+| Surge（Mac / iOS） | 托管配置：节点、策略组、规则 | ✅ |
+| Clash Verge Rev、Mihomo Party、FlClash、OpenClash 等 mihomo 内核客户端 | 完整配置：节点、策略组、规则 | ✅ |
+| 只需要节点的客户端 | Base64 编码的节点链接 | ✅ |
+| sing-box、Stash、Shadowrocket、Loon、Quantumult X 等 | 各自的完整配置 | 🚧 计划中 |
+
+## 快速开始
+
+**准备**
+
+- Surge for Mac 6.12 或更高版本；
+- `[General]` 的 `http-listen` 监听局域网地址且不开启认证，例如 `0.0.0.0:6152`；
+- 供其他设备使用时：一个外网可访问的域名，以及负责 HTTPS 的反向代理（Nginx、Caddy、Lucky 等）。
+
+**1. 安装模块**：Surge →「模块」→「从 URL 安装模块…」，地址始终指向最新发布的版本：
+
+```
+https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.sgmodule
+```
+
+**2. 填写参数**：在模块列表中右键点击 Aether →「编辑参数」，保存后立即生效。
+
+| 参数 | 说明 | 默认值 |
+|---|---|---|
+| `host` | 订阅域名，不含协议与端口，例如 `sub.example.com` | — |
+| `port` | 其他设备访问时使用的 HTTPS 端口 | `8443` |
+| `admin_key` | 管理密钥，至少 16 位字母或数字 | — |
+
+管理密钥未填写或不符合要求时，Aether 会发送通知，并附一个随机生成的密钥。
+
+**3. 配置反向代理**（供其他设备使用时）：将 `https://<host>:<port>` 转发到 `http://<Mac 的局域网地址>:6152`。
+
+- 只转发 Host 为订阅域名的请求，并保留原始 `Host`；
+- 用真实来源覆盖 `X-Real-IP`（如 nginx 的 `proxy_set_header X-Real-IP $remote_addr;`），限速与登录锁定按此地址计算。
+
+**4. 添加机场订阅**：在本机浏览器打开 `http://aether.surge/aether/<admin_key>/`，在「机场订阅」中添加，支持批量添加。节点随即写入 `[Proxy]`。
+
+**5. 设置策略组和规则**：在 Surge 中完成。用 `include-all-proxies=true` 引入节点，再用 `policy-regex-filter` 按名称筛选：
+
+```ini
+[Proxy Group]
+节点选择 = select, 香港节点, 日本节点, Flower, DIRECT
+香港节点 = url-test, include-all-proxies=true, policy-regex-filter=香港|HK
+日本节点 = url-test, include-all-proxies=true, policy-regex-filter=日本|JP
+Flower = select, include-all-proxies=true, policy-regex-filter=^Flower \|
+
+[Rule]
+DOMAIN-SET,https://example.com/rules/netflix.list,节点选择,update-interval=86400
+GEOIP,CN,DIRECT
+FINAL,节点选择,dns-failed
+```
+
+规则可自行编写，也可引用他人维护的 Surge 格式规则集，例如 [SukkaW/Surge](https://github.com/SukkaW/Surge)。
+
+**6. 在其他设备上订阅**：在「客户端订阅」中复制地址，或扫码、一键导入；各客户端默认每 24 小时更新。地址泄露时点击「更换地址」，旧地址立即失效。
+
+**7. 远程管理**（可选）：在「设置」中开启公网管理入口（默认关闭），入口路径可自定义或随机生成。用 `https://<host>:<port>/aether/<入口路径>/` 与管理密钥登录，建议同时开启两步验证。
+
+**更新**：在 Surge 中更新模块即可获取最新版本。
+
+**卸载**：先在管理页删除所有机场订阅（写入 `[Proxy]` 的节点随之移除），再在 Surge 中删除模块。
+
+## 工作原理
+
+```
+机场订阅 ── 下载解析 → 各机场的规则 → 全局规则 ──▶ Surge 当前配置 [Proxy]
+                                                        │
+                                配置重载 / 引擎启动 / 每天 1:00
+                                                        ▼
+                            转换 → 校验 → 发布（Surge / Clash / 通用订阅）
+                                                        │
+              http-request 脚本在 Surge 的 HTTP 代理端口上应答订阅请求
+                                                        ▲
+                               反向代理（HTTPS，例如 Nginx、Caddy、Lucky）
+                                                        ▲
+                                       其他设备与客户端定期拉取
+```
+
+- **处理顺序**：下载解析 → 该机场的规则（作用于机场原名）→ 全局规则（作用于合并后的列表）→ 重名自动加序号 → 生成 Surge 写法写入 `[Proxy]`。
+- **订阅更新**：开启自动更新的订阅每天 1:00 更新，Surge 启动时补更超过 20 小时未更新的订阅；网络错误重试一次；下载失败或只返回提示信息时保留上次的节点。
+- **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<文件>`，文件为 `Aether.conf`（Surge）、`Aether.yaml`（Clash）、`Aether.txt`（通用订阅）。
+- **规则集**：Surge 托管配置原样保留规则集地址；Clash 配置由 Aether 下载规则集并转换为 mihomo 格式写入。
+- **不导出的内容**：Surge 独有的规则类型、仅支持 macOS 的策略类型与本地文件（列入导出报告），以及其他模块注入的内容。
+
+## 安全
+
+- **订阅**：令牌为唯一凭据，常数时间比较；同一来源连续失败会被限速。订阅域名上只应答订阅文件与公网管理入口，其他明文请求由模块规则拒绝。
+- **本机入口**：仅在虚拟主机名 `aether.surge` 上提供，路径含管理密钥；不接受经反向代理转发的请求，写操作须同源，密钥错误过多时暂时拒绝。Surge 不向脚本提供请求来源，能使用这台 Mac 代理端口的设备都可访问本机入口，因此代理端口应只对信任的局域网开放。
+- **公网入口**：默认关闭；仅经 HTTPS 访问，使用管理密钥登录，可开启两步验证（TOTP，验证码不可重复使用）；入口路径可随时更换，关闭后返回 404 并注销所有公网会话。
+- **会话**：256 位随机令牌，存于带 `__Host-` 前缀、`Secure`、`HttpOnly`、`SameSite=Strict` 的 Cookie，服务端只保存 SHA-256 摘要；空闲 2 小时或登录 12 小时后失效；管理密钥变更或开关两步验证后，此前的会话失效（执行该操作的会话除外）。
+- **登录限制**：同一来源 15 分钟内失败 5 次锁定 15 分钟；所有来源 15 分钟内累计失败 20 次暂停全部登录 15 分钟；登录成功与触发锁定时发送通知。
+- **写接口**：只接受 `Content-Type: application/json` 的 POST 并校验 Origin；公网入口另外校验 `Sec-Fetch-Site` 与 CSRF 令牌。
+- **自定义脚本**：可执行任意代码，只能在本机管理页添加或修改，公网会话只能使用已保存的脚本。
+- **页面**：不引用外部资源，没有内联脚本与样式；内容安全策略只允许同源的脚本与样式，并启用禁止嵌入框架等安全响应头，公网入口另启用 HSTS。
+
+## 开发
+
+源码位于 `src/`：脚本入口为 `src/main.js`，管理页前端（Preact）位于 `src/web/`，两者构建为单个 `dist/Aether.js`。需要 Node.js 26.14 或更高版本，依赖锁定精确版本。
+
+```bash
+npm ci --ignore-scripts   # 安装依赖
+npm test                  # 构建，并运行单元测试、配置转换测试与运行时测试
+npm run dev               # 本地预览管理页（Surge 替身环境与示例数据），访问 http://localhost:5173
+```
+
+运行时测试也可以用 macOS 自带的 JavaScriptCore 运行：
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/runtime.cjs
+```
+
+## 致谢
+
+- [Preact](https://preactjs.com)（MIT）：管理页前端框架；
+- [Lucide](https://lucide.dev)（ISC）：管理页图标；
+- [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill)（MIT）与 [Twemoji](https://github.com/twitter/twemoji)（CC-BY 4.0）：在不显示国旗 emoji 的系统上显示国旗。
+
+Surge 与 mihomo 的图标归各自权利人所有，仅用于标识对应的客户端。
+
+## 许可证
+
+[AGPL-3.0](LICENSE)

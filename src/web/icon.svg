@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e2e8ff"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#2d8cff"/><stop offset="1" stop-color="#4b3bef"/></linearGradient>
+    <linearGradient id="soft" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8fb4ff"/><stop offset="1" stop-color="#3f7cff"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#c7d1f4" stroke-opacity=".75"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M13 18.5c8.5 0 10.5 13.5 19 13.5M13 32h19M13 45.5c8.5 0 10.5-13.5 19-13.5" stroke="url(#soft)" stroke-width="3.4"/>
+    <path d="M32 32c8.5 0 10-12 17.5-12M32 32h17.5M32 32c8.5 0 10 12 17.5 12" stroke="url(#ink)" stroke-width="4.4"/>
+  </g>
+  <g fill="#8fb4ff"><circle cx="12" cy="18.5" r="3.2"/><circle cx="12" cy="32" r="3.2"/><circle cx="12" cy="45.5" r="3.2"/></g>
+  <g fill="url(#ink)"><circle cx="51" cy="20" r="4.4"/><circle cx="51" cy="32" r="4.4"/><circle cx="51" cy="44" r="4.4"/></g>
+  <circle cx="32" cy="32" r="8" fill="url(#ink)"/>
+  <circle cx="32" cy="32" r="3" fill="#fff"/>
+</svg>

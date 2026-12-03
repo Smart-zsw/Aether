@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+
+      - name: 安装依赖
+        run: npm ci --ignore-scripts
+
+      - name: 构建
+        run: node scripts/build.mjs
+
+      - name: 构建产物与仓库中的一致
+        run: git diff --exit-code dist/Aether.js
+
+      - name: 单元测试
+        run: node --test test/
+
+      - name: 配置转换测试
+        run: node tests/run.cjs out
+
+      - name: 运行时测试
+        run: node tests/runtime.cjs
+
+      - name: 下载 mihomo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIHOMO_VERSION: v1.19.34
+        run: |
+          gh release download "$MIHOMO_VERSION" --repo MetaCubeX/mihomo --pattern "mihomo-linux-amd64-${MIHOMO_VERSION}.gz" --output mihomo.gz
+          gunzip mihomo.gz && chmod +x mihomo
+
+      - name: mihomo 校验样例输出
+        run: |
+          mkdir -p home
+          ./mihomo -v
+          ./mihomo -d home -t -f out/sample.yaml
+          ./mihomo -d home -t -f out/strict.yaml
