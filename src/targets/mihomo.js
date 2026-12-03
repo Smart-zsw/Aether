@@ -291,7 +291,9 @@ export function toMihomo(model, opts) {
     }
   }
   if (!hasMatch) rules.push('MATCH,DIRECT');
-  rules.push('NETWORK,udp,REJECT');
+  // mihomo 遇到命中规则的策略不支持 UDP 时会跳过这条接着往下匹配（MATCH 也一样），全部跳过就走 DIRECT。
+  // 末尾的 UDP 拒绝接住这类流量，对应 Surge 的 udp-policy-not-supported-behaviour（Mac 6.0 起默认 REJECT）；设为 DIRECT 时不加。
+  if (!/^direct$/i.test(kvGet(general, 'udp-policy-not-supported-behaviour') || '')) rules.push('NETWORK,udp,REJECT');
 
   const ipv6 = bool(kvGet(general, 'ipv6') || 'false');
   const dns = buildMihomoDns(model, ipv6, rep);

@@ -166,6 +166,10 @@
   hasRule('RULE-SET,rs3_d,REJECT', 'DOMAIN-SET');
   hasRule('MATCH,Final', 'FINAL → MATCH');
   eq(rules[rules.length - 1], 'NETWORK,udp,REJECT', 'MATCH 之后追加 UDP 拒绝');
+  {
+    const direct = A.generate({ sections: A.splitSections(conf.replace('[General]\n', '[General]\nudp-policy-not-supported-behaviour = DIRECT\n')), resolvedGroups: resolved, externalLists: { Airport: { text: ext } }, rulesets }).mihomo.text;
+    lacks(direct, '"NETWORK,udp,REJECT"', 'udp-policy-not-supported-behaviour = DIRECT 时不追加 UDP 拒绝');
+  }
   has(my, '"+.netflix.com"', '规则集 DOMAIN-SUFFIX → +.');
   has(my, '"+.nested.example.com"', '嵌套规则集展开');
   has(my, '"DOMAIN-KEYWORD,nflx"', 'classical 规则集');
