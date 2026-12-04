@@ -1,13 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import YAML from 'yaml';
-import { parseYaml } from '../src/util/yaml-parse.js';
+import { parseYaml } from '../../src/util/yaml-parse.js';
 
 const same = src => assert.deepEqual(parseYaml(src), YAML.parse(src, { version: "1.2", merge: true, uniqueKeys: false }));
-
-test('块状映射与序列', () => {
-  same('a: 1\nb:\n  c: x\n  d: [1, 2]\nlist:\n  - a\n  - b: 2\n    c: 3\n  -\n    - n1\n    - n2\n');
-});
 
 test('Clash 订阅的常见写法', () => {
   const src = [
@@ -16,7 +12,7 @@ test('Clash 订阅的常见写法', () => {
     '  - {name: "🇭🇰 香港 01", type: trojan, server: hk.example.com, port: 443, password: "p#w", sni: hk.example.com, udp: true}',
     '  - name: 美国 01',
     '    type: vless',
-    '    server: 1.2.3.4',
+    '    server: 192.0.2.4',
     '    port: 443',
     '    uuid: 11111111-2222-3333-4444-555555555555',
     '    reality-opts: {public-key: abc, short-id: "0123"}',

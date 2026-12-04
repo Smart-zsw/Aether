@@ -3,6 +3,7 @@
  * 其他模块通过这里访问存储、网络与通知等 Surge 接口，便于测试替换。
  */
 import { sha256Hex } from '../util/sha256.js';
+import { compareVersion } from '../util/text.js';
 
 /** 持久化存储的键。 */
 export const K = {
@@ -16,7 +17,7 @@ export const K = {
 /** 订阅摘要的键：与完整的订阅数据分开存放，列表、总览只读这份。 */
 export const subSummaryKey = id => K.subData + id + '.summary';
 
-/** 管理页使用的虚拟主机名：只在本机 Surge 内可达。 */
+/** 本机入口的虚拟主机名：经这台 Mac 的 Surge 代理端口访问，能使用该代理端口的设备都能到达。 */
 export const ADMIN_HOST = 'aether.surge';
 
 /** 可在测试中调整的运行参数。 */
@@ -104,15 +105,8 @@ export function surgeUA() {
   return (i.system === 'macOS' ? 'Surge Mac/' : 'Surge/') + i.build;
 }
 
-/** 版本号比较：a ≥ b 返回 true。 */
-export function versionAtLeast(a, b) {
-  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const d = (x[i] || 0) - (y[i] || 0);
-    if (d) return d > 0;
-  }
-  return true;
-}
+/** 版本 a 是否不低于 b。 */
+export const versionAtLeast = (a, b) => compareVersion(a, b) >= 0;
 
 /**
  * GET 请求。opt：{ua, policy, timeout（秒）}。

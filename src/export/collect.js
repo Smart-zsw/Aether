@@ -4,11 +4,11 @@
 import { K, api, hdr, httpGet, now, pool, sread, swrite } from '../runtime/env.js';
 import { getGP } from '../surge/model.js';
 import { parseGroupLine, parseRule, parseRulesetText } from '../surge/parse.js';
-import { hasOwn, hash, isComment, lines, maskUrl, unq } from '../util/text.js';
+import { hash, isComment, lines, maskUrl, unq } from '../util/text.js';
 import { fmtTime } from '../util/time.js';
 
 /** 需要读取的配置段。 */
-export const NEED_SECTIONS = /^(General|Proxy|Proxy Group|Rule|Host|URL Rewrite|Header Rewrite|Body Rewrite|Map Local|Script|SSID Setting|MITM|Keystore|WireGuard .+|Ruleset .+)$/;
+const NEED_SECTIONS = /^(General|Proxy|Proxy Group|Rule|Host|URL Rewrite|Header Rewrite|Body Rewrite|Map Local|Script|SSID Setting|MITM|Keystore|WireGuard .+|Ruleset .+)$/;
 
 /** 轻量签名：各段版本、外部资源更新时间、策略组解析结果。任何一项变化都需要重新生成。 */
 export async function lightSig() {
@@ -27,7 +27,7 @@ export async function lightSig() {
 }
 
 /** 带缓存地下载外部地址：Surge 侧 updatedAt 变化、缓存过期或强制时才重新下载；失败时使用缓存。 */
-export async function cachedFetch(url, def, opt) {
+async function cachedFetch(url, def, opt) {
   const key = K.cache + hash(url);
   const c = sread(key);
   const surgeAt = (def && def.updatedAt) || 0;
@@ -43,7 +43,8 @@ export async function cachedFetch(url, def, opt) {
   return { failed: r.error || '内容为空' };
 }
 
-function rulesetRefs(rules) {
+/** 规则中引用的远程规则集（含逻辑规则里的）：[{url, domainSet}]。 */
+function remoteRulesetUrls(rules) {
   const out = [];
   const walk = r => {
     if ((r.type === 'RULE-SET' || r.type === 'DOMAIN-SET') && /^https?:\/\//i.test(r.value || '')) out.push({ url: r.value, domainSet: r.type === 'DOMAIN-SET' });
@@ -63,7 +64,6 @@ export async function collect(ls, opts = {}) {
     if (!r || typeof r.content !== 'string') throw new Error('读取配置段 [' + s.section + '] 失败');
     sections[s.section] = r.content.replace(/^\s*\[[^\]\n]+\]\s*\n/, '');
   });
-  const sectionOrder = ls.secs.map(s => s.section).filter(n => hasOwn(sections, n));
   const defByPath = {};
   ls.defs.forEach(d => { defByPath[d.path] = d; });
 
@@ -78,9 +78,10 @@ export async function collect(ls, opts = {}) {
   const externalLists = {};
   const userinfos = [];
   await pool(extGroups, 4, async gi => {
-    if (!/^https?:\/\//i.test(gi.url)) { warn.push('外部策略组「' + gi.name + '」引用本地文件，脚本无法读取'); return; }
+    // 取不到列表的组记为 failed：原因已写进警告，建模时不重复提示
+    if (!/^https?:\/\//i.test(gi.url)) { warn.push('外部策略组「' + gi.name + '」引用本地文件，脚本无法读取'); externalLists[gi.name] = { failed: true }; return; }
     const c = await cachedFetch(gi.url, defByPath[gi.url], { policy: 'DIRECT', force: opts.forceExternal, maxAge: 86400 });
-    if (c.failed) { warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.failed + '）'); return; }
+    if (c.failed) { warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.failed + '）'); externalLists[gi.name] = { failed: true }; return; }
     if (c.stale) warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.stale + '），已使用 ' + fmtTime(c.at) + ' 的缓存');
     externalLists[gi.name] = { text: c.text };
     if (c.userinfo) userinfos.push(c.userinfo);
@@ -89,8 +90,8 @@ export async function collect(ls, opts = {}) {
   // 规则集：[Rule] 段与内联规则集引用的远程规则集，以及规则集里再引用的规则集（最多 8 层）
   const rulesets = {};
   const seen = {};
-  let queue = rulesetRefs(lines(sections['Rule']).filter(l => !isComment(l)).map(l => parseRule(l, true)).filter(Boolean));
-  for (const n of Object.keys(sections)) if (/^Ruleset\s/.test(n)) queue = queue.concat(rulesetRefs(parseRulesetText(sections[n])));
+  let queue = remoteRulesetUrls(lines(sections['Rule']).filter(l => !isComment(l)).map(l => parseRule(l, true)).filter(Boolean));
+  for (const n of Object.keys(sections)) if (/^Ruleset\s/.test(n)) queue = queue.concat(remoteRulesetUrls(parseRulesetText(sections[n])));
   for (let depth = 0; depth < 8 && queue.length; depth++) {
     const batch = queue.filter(x => !seen[x.url] && (seen[x.url] = true));
     const next = [];
@@ -98,10 +99,10 @@ export async function collect(ls, opts = {}) {
       const c = await cachedFetch(x.url, defByPath[x.url], { maxAge: 3 * 86400, force: opts.forceRulesets });
       if (c.failed) { warn.push('规则集 ' + maskUrl(x.url) + ' 下载失败（' + c.failed + '）'); return; }
       rulesets[x.url] = { text: c.text };
-      if (!x.domainSet) rulesetRefs(parseRulesetText(c.text)).forEach(y => next.push(y));
+      if (!x.domainSet) remoteRulesetUrls(parseRulesetText(c.text)).forEach(y => next.push(y));
     });
     queue = next;
   }
   const userinfo = extGroups.length === 1 && userinfos.length === 1 ? String(userinfos[0]) : null;
-  return { input: { sections, sectionOrder, resolvedGroups: ls.groups, externalLists, rulesets }, warn, userinfo, externalCount: extGroups.length };
+  return { input: { sections, resolvedGroups: ls.groups, externalLists, rulesets }, warn, userinfo, externalCount: extGroups.length };
 }

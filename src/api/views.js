@@ -10,7 +10,7 @@ import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, su
 import { uaOf, uaPresetOf } from '../subscriptions/ua.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
 import { applyOperators } from '../nodes/ops/index.js';
-import { loadMeta } from '../export/publish.js';
+import { LOCK_TTL, loadMeta } from '../export/publish.js';
 import { trafficFromInfo } from '../subscriptions/traffic.js';
 import { maskUrl } from '../util/text.js';
 import { ruleLabel } from '../shared/rule-defs.js';
@@ -22,7 +22,7 @@ const HOMEPAGE = 'https://github.com/Smart-zsw/Aether';
 const TRAFFIC_ALERT = 0.8, EXPIRE_ALERT_DAYS = 7;
 
 /** 管理页的公网入口地址；未开启或未设置订阅域名时为空。 */
-export function publicAdminUrl(args) {
+function publicAdminUrl(args) {
   const path = publicAdminPath();
   return path && args.host ? publicOrigin(args) + path : '';
 }
@@ -31,7 +31,7 @@ export function publicAdminUrl(args) {
 function publishState(cur) {
   const st = sread(K.state) || {}, lock = sread(K.lock);
   const reasons = st.lastReasons || [];
-  const state = lock && now() - lock.at < 290 ? 'busy' : !cur ? 'none' : reasons.length ? 'failing' : 'ok';
+  const state = lock && now() - lock.at < LOCK_TTL ? 'busy' : !cur ? 'none' : reasons.length ? 'failing' : 'ok';
   return { state, at: cur ? cur.at : 0, reasons, lastRunAt: st.lastRunAt || 0, why: st.why || '' };
 }
 
@@ -70,16 +70,18 @@ function alerts(subs, pub, ss) {
   return out;
 }
 
+/** 客户端的显示名称（注册表中的非附属项，按注册表顺序）：{id: 名称}。 */
+const clientTitles = () => Object.fromEntries(TARGETS.filter(t => !t.aux).map(t => [t.id, t.title]));
+
 function targetsInfo(args, settings, cur) {
   const pulls = sread(K.pulls) || {};
-  const c = (cur && cur.counts) || {};
-  const nodes = { surge: c.nodes, clash: c.mNodes, v2ray: c.vNodes };
-  return TARGETS.map(t => {
+  const byTarget = (cur && cur.counts && cur.counts.byTarget) || {};
+  return TARGETS.filter(t => !t.aux).map(t => {
     const url = args.host && settings.token ? subBase(args, settings.token) + t.file : '';
     return {
       id: t.id, title: t.title, desc: t.desc, file: t.file, url,
-      importLink: url && t.importLink ? t.importLink(url) : '', importLabel: t.importLabel || '',
-      nodes: nodes[t.id] == null ? null : nodes[t.id], pull: pulls[t.id] || null,
+      importLink: url && t.importLink ? t.importLink(url) : '', importLabel: '导入到 ' + t.title,
+      nodes: byTarget[t.id] ? byTarget[t.id].nodes : null, pull: pulls[t.id] || null,
     };
   });
 }
@@ -122,7 +124,7 @@ export function subView(id) {
   // 详情页本来就要逐个列出节点：一次遍历同时得到节点表与分布统计
   const all = d.nodes || [];
   const facts = nodeFacts(all, infoArgs);
-  const nodes = all.map((n, i) => ({ name: n.name, type: n.type, server: n.server, port: n.port, region: facts[i].region, surge: nodeToSurge(n, opts).skip || '', info: facts[i].info }));
+  const nodes = all.map((n, i) => ({ name: n.name, type: n.type, server: n.server, port: n.port, region: facts[i].region, surgeSkip: nodeToSurge(n, opts).skip || '', info: facts[i].info }));
   return Object.assign(subSummary(s, infoKeyOf(infoArgs), mixOf(all, facts)), {
     uaString: uaOf(s, d.uaUsed), uaUsed: d.uaUsed || '', nodeList: nodes,
     parseErrors: d.parseErrors || [], parseErrorCount: d.parseErrorCount || 0,
@@ -138,9 +140,9 @@ export function publishView() {
   const meta = loadMeta(), cur = meta.cur;
   const pub = publishState(cur);
   return Object.assign(pub, {
-    forced: !!(cur && cur.forced), counts: cur ? cur.counts : null, minCore: cur ? cur.minCore : '',
+    titles: clientTitles(), forced: !!(cur && cur.forced), counts: cur ? cur.counts : null,
     externalCount: cur ? cur.externalCount || 0 : 0, prevAt: meta.prevAt || 0, pendingAt: meta.pendingAt || 0,
-    hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.warn) || []),
+    hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.collectWarn) || []),
     report: (cur && cur.report) || null,
   });
 }
@@ -168,13 +170,14 @@ export function scopesView() {
 const TRACE_LIMIT = 1000;
 
 /**
- * 每个输入节点的去向：{from, to, removedBy, surge}。removedBy 为移除它的规则名称，保留时为空；
- * names 为输入名称，r 为 applyOperators 的结果，finalNames 为最终名称（与 r.nodes 一一对应），labelOf(序号) 给出规则名称。
+ * 每个输入节点的去向：{from, to, removedBy, surgeSkip}。removedBy 为移除它的规则名称，保留时为空；surgeSkip 为 Surge 不支持它的原因。
+ * names 为输入名称，r 为 applyOperators 的结果，finalNames 为最终名称（与 r.nodes 一一对应），labelOf(序号) 给出规则名称，
+ * surgeOf(最终序号) 给出 Surge 不支持的原因。
  */
 function traceOf(names, r, finalNames, labelOf, surgeOf) {
-  const out = names.map(n => ({ from: n, to: '', removedBy: '', surge: '' }));
+  const out = names.map(n => ({ from: n, to: '', removedBy: '', surgeSkip: '' }));
   for (const st of r.steps) for (const i of st.removedIdx || []) if (out[i] && !out[i].removedBy) out[i].removedBy = labelOf(st.index);
-  r.origins.forEach((i, k) => { if (out[i]) { out[i].to = finalNames[k]; out[i].surge = surgeOf(k); } });
+  r.origins.forEach((i, k) => { if (out[i]) { out[i].to = finalNames[k]; out[i].surgeSkip = surgeOf(k); } });
   for (const x of out) if (!x.to && !x.removedBy) x.removedBy = '规则执行结果';
   return out.slice(0, TRACE_LIMIT);
 }
@@ -196,20 +199,20 @@ export function previewView(scope, ops) {
     return {
       input, steps: r.globalSteps.map(stepView),
       trace: traceOf(r.merged.map(n => n.name), { steps: r.globalSteps, origins: r.globalOrigins }, finalNames, i => (i + 1) + '. ' + ruleLabel(ops[i] && ops[i].type), k => skip.get(finalNames[k]) || ''),
-      nodes: r.lines.map(x => ({ name: x.name, type: x.node.type })).concat(r.skipped.map(x => ({ name: x.name, surge: x.reason }))),
+      nodes: r.lines.map(x => ({ name: x.name, type: x.node.type })).concat(r.skipped.map(x => ({ name: x.name, surgeSkip: x.reason }))),
     };
   }
   const s = loadSubs().find(x => 's.' + x.id === scope);
   if (!s) return null;
   const d = subData(s.id);
   if (!d.nodes) return { input: 0, steps: [], nodes: [], notDownloaded: true };
-  const r = applyOperators(withSource(d.nodes, s), subOps(Object.assign({}, s, { ops })), { target: 'Surge' });
+  const r = applyOperators(withSource(d.nodes, s), subOps(Object.assign({}, s, { ops })));
   const surge = r.nodes.map(n => nodeToSurge(n, opts).skip || '');
   return {
     input: d.nodes.length,
     trace: traceOf(d.nodes.map(n => n.name), r, r.nodes.map(n => n.name), i => (i + 1) + '. ' + ruleLabel(ops[i] && ops[i].type), k => surge[k]),
     steps: r.steps.map(stepView),
-    nodes: r.nodes.map((n, k) => ({ name: n.name, type: n.type, surge: surge[k] })),
+    nodes: r.nodes.map((n, k) => ({ name: n.name, type: n.type, surgeSkip: surge[k] })),
   };
 }
 

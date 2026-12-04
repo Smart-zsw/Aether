@@ -15,12 +15,12 @@ export function usageInfo(t) {
 }
 
 /** 到期的提示级别：7 天内为 warn，已到期为 bad。 */
-export function expiryLevel(t) {
+function expiryLevel(t) {
   const d = t ? daysLeft(t.expire) : null;
   return d == null ? '' : d <= 0 ? 'bad' : d <= 7 ? 'warn' : '';
 }
 
-export function Meter({ t }) {
+function Meter({ t }) {
   const u = usageInfo(t);
   if (u.ratio == null) return <div class="meter unknown" role="meter" aria-label="流量用量未知" />;
   return (
@@ -30,7 +30,7 @@ export function Meter({ t }) {
   );
 }
 
-export function Expiry({ t }) {
+function Expiry({ t }) {
   const text = expiryOf(t) || '长期有效';
   const level = expiryLevel(t);
   return <span class={'expiry' + (level ? ' tone-' + level : '')} title={!t || t.guessed ? '未识别到到期时间，可在订阅设置中修改' : undefined}>{text}</span>;

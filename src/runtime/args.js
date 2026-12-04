@@ -4,7 +4,7 @@
  */
 
 /** 订阅域名：去掉协议、端口和路径；模块里的占位缺省值 aether.invalid 视为未填。 */
-export function hostArg(v) {
+function hostArg(v) {
   const h = String(v || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[:/].*$/, '');
   return h === 'aether.invalid' ? '' : h;
 }

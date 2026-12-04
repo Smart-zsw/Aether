@@ -35,7 +35,7 @@ export function infoFromNames(names) {
 }
 
 /** 解析 subscription-userinfo 响应头。 */
-export function parseUserinfo(s) {
+function parseUserinfo(s) {
   const o = {};
   String(s || '').split(';').forEach(kv => { const m = /^\s*(\w+)\s*=\s*(\d+)/.exec(kv); if (m) o[m[1]] = Number(m[2]); });
   return o;

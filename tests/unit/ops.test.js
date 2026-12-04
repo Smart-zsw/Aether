@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOperators, dedupe, naturalCompare } from '../src/nodes/ops/index.js';
-import { detectRegion, removeFlags } from '../src/nodes/ops/regions.js';
-import { normalizeNode } from '../src/nodes/model.js';
+import { applyOperators, dedupe, naturalCompare } from '../../src/nodes/ops/index.js';
+import { detectRegion, removeFlags } from '../../src/nodes/ops/regions.js';
+import { normalizeNode } from '../../src/nodes/model.js';
 
 const EXTRA = { ss: { cipher: 'aes-128-gcm', password: 'p' }, vless: { uuid: '11111111-2222-3333-4444-555555555555' }, trojan: { password: 'p' } };
-const N = (name, type = 'trojan', server = 'a.com') => normalizeNode({ name, type, server, port: 443, udp: true, ...EXTRA[type] });
+const N = (name, type = 'trojan', server = 'a.example.com') => normalizeNode({ name, type, server, port: 443, udp: true, ...EXTRA[type] });
 const names = r => r.nodes.map(n => n.name);
 
 test('地区识别', () => {
@@ -21,7 +21,7 @@ test('自然排序与按地区排序保持原有顺序', () => {
 });
 
 test('去重：追加的序号与已有名称冲突时继续递增', () => {
-  const dup = [N('A'), N('A', 'ss', 'b.com'), N('A', 'vless', 'c.com'), N('A 2')];
+  const dup = [N('A'), N('A', 'ss', 'b.example.com'), N('A', 'vless', 'c.example.com'), N('A 2')];
   assert.deepEqual(dedupe(dup).map(n => n.name), ['A', 'A 2', 'A 3', 'A 2 2']);
   assert.deepEqual(dedupe([N('X'), N('X')], { by: 'server', action: 'drop' }).map(n => n.name), ['X']);
 });

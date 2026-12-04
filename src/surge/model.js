@@ -7,9 +7,9 @@ import { compileRegex } from '../nodes/ops/regex.js';
 /**
  * 由采集结果建模。
  * input = {
- *   sections: {段名: 文本}, sectionOrder: [段名],
+ *   sections: {段名: 文本},
  *   resolvedGroups: {组名: [{name, isGroup}]},     // 来自 /v1/policy_groups
- *   externalLists: {组名: {text}},                 // policy-path 列表内容
+ *   externalLists: {组名: {text} | {failed: true}}, // policy-path 列表内容；failed 表示采集时已在警告中说明取不到的原因
  *   rulesets: {URL: {text}},                       // 远程规则集内容；内联规则集取自 sections 的 [Ruleset …] 段
  * }
  */
@@ -41,7 +41,10 @@ export function buildModel(input) {
     const path = getGP(g, 'policy-path');
     if (!path) continue;
     const ext = (input.externalLists || {})[gname];
-    if (!ext || ext.text == null) { report.warn.push('外部策略组「' + gname + '」的策略列表暂不可用'); continue; }
+    if (!ext || ext.text == null) {
+      if (!(ext && ext.failed)) report.warn.push('外部策略组「' + gname + '」的策略列表暂不可用');
+      continue;
+    }
     for (const p of parseExternalList(ext.text, g, proxies)) {
       if (!proxies.has(p.name)) { proxies.set(p.name, p); proxyOrder.push(p.name); }
     }
@@ -57,7 +60,6 @@ export function buildModel(input) {
   const wireguard = {};
   const inlineRulesets = {};
   for (const name of Object.keys(S)) {
-    if (name === '__order') continue;
     let m = /^WireGuard\s+(.+)$/.exec(name);
     if (m) wireguard[m[1].trim()] = parseKV(S[name]);
     m = /^Ruleset\s+(.+)$/.exec(name);
@@ -65,14 +67,13 @@ export function buildModel(input) {
   }
   return {
     general, proxies, proxyOrder, groups, groupOrder, rules, keystore, host, wireguard, inlineRulesets,
-    resolved: input.resolvedGroups || {}, rulesets: input.rulesets || {}, sections: S,
-    sectionOrder: input.sectionOrder || S.__order || [], report,
+    resolved: input.resolvedGroups || {}, rulesets: input.rulesets || {}, sections: S, report,
   };
 }
 export function getGP(g, k) { for (let i = g.params.length - 1; i >= 0; i--) if (g.params[i][0] === k) return g.params[i][1]; return undefined; }
 
 /** policy-path 列表：只取 [Proxy] 段（若是完整配置），再按 筛选 → 前缀 → 修改 处理。 */
-export function parseExternalList(text, g, existing) {
+function parseExternalList(text, g, existing) {
   let body = String(text);
   if (/^\s*\[Proxy\]\s*$/m.test(body)) body = splitSections(body)['Proxy'] || '';
   const filter = getGP(g, 'policy-regex-filter');
@@ -98,17 +99,17 @@ export function parseExternalList(text, g, existing) {
 }
 
 /** Surge 的正则基于 ICU；常见写法与 JS 兼容，(?i) 前缀转为 i 标志，默认区分大小写。写法无效时返回 null。 */
-export function icuRegex(s) {
+function icuRegex(s) {
   try { return compileRegex(s, ''); } catch (e) { return null; }
 }
 
-export function newReport() {
+function newReport() {
   return { nodes: [], groups: [], rules: [], rulesets: [], other: [], warn: [], approx: [] };
 }
 
 // ───────────────────────────── 可达性闭包 ─────────────────────────────
 
-/** 计算需要导出的分组与节点。 */
+/** 计算需要导出的策略组与节点。 */
 export function computeClosure(model) {
   const needGroups = new Set(), needNodes = new Set();
   const visitPolicy = name => {
@@ -159,7 +160,7 @@ export function pruneByUpstream(names, upstreamOf, isOk, onDrop) {
   }
 }
 
-/** 分组成员：优先用 Surge 解析好的结果（含外部节点、正则筛选与 include），没有时退回配置文本。 */
+/** 策略组成员：优先用 Surge 解析好的结果（含外部节点、正则筛选与 include），没有时退回配置文本。 */
 export function groupMembers(model, g) {
   const res = model.resolved[g.name];
   if (Array.isArray(res) && res.length) {
@@ -199,7 +200,7 @@ export function emulateMembers(model, g, seen) {
       const og = model.groups.get(other);
       if (!og) continue;
       const res = model.resolved[other];
-      // seen 只记录当前展开路径（用于防止循环引用），每个子分组各用一份，兄弟分组之间互不影响
+      // seen 只记录当前展开路径（用于防止循环引用），每个子策略组各用一份，兄弟策略组之间互不影响
       const mem = Array.isArray(res) && res.length ? res.map(m => m.name) : emulateMembers(model, og, new Set(seen));
       mem.filter(pass).forEach(push);
     }

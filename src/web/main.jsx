@@ -47,7 +47,7 @@ function badgesFrom(ov) {
     ? { count: subAlerts.length, level: subAlerts.some(a => a.level === 'bad') ? 'bad' : 'warn', label: subAlerts.length + ' 项需要处理' }
     : ov.subs.length ? { count: ov.subs.length, level: 'plain', label: ov.subs.length + ' 个订阅' } : null;
   if (ov.rules) out.processing = { count: ov.rules, level: 'plain', label: ov.rules + ' 条规则' };
-  if (ov.publish.state === 'failing') out.publish = { count: ov.publish.reasons.length || 1, level: 'bad', label: '校验未通过' };
+  if (ov.publish.state === 'failing') out.publish = { count: ov.publish.reasons.length || 1, level: 'bad', label: '未通过校验' };
   return out;
 }
 

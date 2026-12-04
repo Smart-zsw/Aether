@@ -8,7 +8,7 @@
  * 出错时抛出 YamlError，带行号。
  */
 
-export class YamlError extends Error {
+class YamlError extends Error {
   constructor(message, line) {
     super(line ? message + '（第 ' + line + ' 行）' : message);
     this.line = line;

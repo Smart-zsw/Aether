@@ -4,12 +4,12 @@
  * 节点是一个普通对象，字段命名与 mihomo 的 proxies 配置一致（文档最完整、覆盖协议最多），例如：
  *   { name, type, server, port, udp, tfo, tls, sni, 'skip-cert-verify', alpn, 'client-fingerprint',
  *     network, 'ws-opts', 'grpc-opts', 'h2-opts', 'http-opts', 'xhttp-opts', 'reality-opts', ... }
- * 各解析器只负责把输入转换成这种对象；normalizeNode 统一做类型整理与校验，生成器只读取规范化后的节点。
+ * 订阅中的节点由各解析器转换成这种对象，再经 normalizeNode 统一做类型整理与校验；Surge 配置中的节点经 surgeProxyToNode
+ * （parse/surge.js）转为同样字段的对象。各生成器读取的都是这两种节点。
  */
 
 import { NODE_TYPES } from './types.js';
-
-export { NODE_TYPES };
+import { base64Len } from '../util/base64.js';
 
 /** 各协议的必填字段。tuic 的认证字段视版本而定，单独校验。 */
 const REQUIRED = {
@@ -130,4 +130,22 @@ export function normalizeNode(input, opts = {}) {
 /** 节点的身份键（协议 + 地址 + 端口 + 认证），用于去重。 */
 export function nodeIdentity(n) {
   return [n.type, String(n.server).toLowerCase(), n.port || n.ports, n.uuid || n.password || n.psk || n['private-key'] || n['auth-str'] || n.token || n.username || ''].join('|');
+}
+
+/** 带宽写法（纯数字为 Mbps，也可带单位如 "1 Gbps"、"500 Kbps"）换算为整数 Mbps；无法识别或不足 1 Mbps 时为 undefined。 */
+export function mbps(v) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)(?:bps|b)?\s*$/i.exec(String(v == null ? '' : v));
+  if (!m) return undefined;
+  const r = Number(m[1]) * ({ k: 0.001, m: 1, g: 1000, t: 1e6 }[m[2].toLowerCase()] || 1);
+  return r >= 1 ? Math.round(r) : undefined;
+}
+
+/**
+ * Shadowsocks 2022 的密钥检查：密钥须为标准 Base64，解码后长度与加密方式一致（aes-128 为 16 字节，其余 32 字节），
+ * 多段密钥以冒号分隔、逐段检查。不符合时返回原因，其余情况返回 null。
+ */
+export function ss2022KeyIssue(n) {
+  if (!/^2022-/.test(n.cipher)) return null;
+  const len = /aes-128/.test(n.cipher) ? 16 : 32;
+  return String(n.password).split(':').some(k => base64Len(k) !== len) ? 'SS-2022 密钥不是 ' + len + ' 字节的 Base64 编码' : null;
 }

@@ -23,8 +23,8 @@ const now = Math.floor(Date.now() / 1000);
 const GB = 1073741824;
 const userinfo = (used, total, days) => 'upload=' + Math.round(used * 0.1 * GB) + '; download=' + Math.round(used * 0.9 * GB) + '; total=' + total * GB + '; expire=' + (now + days * 86400);
 const trojan = (name, host) => '  - {name: "' + name + '", type: trojan, server: ' + host + ', port: 443, password: pw, sni: ' + host + ', udp: true}';
-const flower = ['proxies:', trojan('剩余流量：812 GB', 'info.example.com'), trojan('套餐到期：2027-01-02', 'info.example.com')]
-  .concat(['香港', '香港', '香港', '台湾', '日本', '日本', '新加坡', '美国', '美国', '英国', '德国', '韩国'].map((r, i) => trojan('🇭🇰 ' + r + ' IEPL 专线 ' + String(i + 1).padStart(2, '0'), 'n' + i + '.flower.example.com').replace('🇭🇰 ', '')))
+const aurora = ['proxies:', trojan('剩余流量：812 GB', 'info.example.com'), trojan('套餐到期：2027-01-02', 'info.example.com')]
+  .concat(['香港', '香港', '香港', '台湾', '日本', '日本', '新加坡', '美国', '美国', '英国', '德国', '韩国'].map((r, i) => trojan(r + ' IEPL 专线 ' + String(i + 1).padStart(2, '0'), 'n' + i + '.aurora.example.com')))
   .join('\n');
 const nebulaLinks = ['HK 01', 'HK 02', 'JP 01', 'SG 01', 'US 01', 'US 02 x0.5']
   .map((n, i) => 'trojan://pw@' + 'neb' + i + '.example.net:443?sni=neb' + i + '.example.net#' + encodeURIComponent('Nebula ' + n))
@@ -50,14 +50,14 @@ const env = createSurgeMock({
   sections: A.splitSections(conf),
   argument: 'host=' + HOST + '&port=8443&admin=' + ADMIN,
   resources: {
-    'https://flower.example.com/sub': { headers: { 'Subscription-Userinfo': userinfo(812, 1000, 21) }, body: flower },
+    'https://aurora.example.com/sub': { headers: { 'Subscription-Userinfo': userinfo(812, 1000, 21) }, body: aurora },
     'https://nebula.example.net/api/sub': { headers: { 'Subscription-Userinfo': userinfo(64, 200, 5) }, body: nebula },
     'https://lumen.example.org/link': 'proxies:\n' + trojan('Lumen 东京', 'l1.example.org') + '\n' + trojan('Lumen 洛杉矶', 'l2.example.org'),
   },
   // 模拟「包含所有代理策略」：订阅写入的节点出现在 Proxies 组中
   groups: e => ({
     Proxies: [{ name: 'HK', isGroup: true }, { name: 'US', isGroup: true }, { name: 'Name, with comma' }]
-      .concat(String(e.sections.Proxy).split('\n').filter(l => /(Flower|Nebula|LM) \| /.test(l.split(' = ')[0])).map(l => ({ name: l.split(' = ')[0] }))),
+      .concat(String(e.sections.Proxy).split('\n').filter(l => /(Aurora|Nebula|LM) \| /.test(l.split(' = ')[0])).map(l => ({ name: l.split(' = ')[0] }))),
     HK: [{ name: 'TROJAN-I' }], US: [{ name: 'VMESS-H' }], LB: [{ name: 'TROJAN-I' }, { name: 'VMESS-H' }], SMART: [{ name: 'TROJAN-I' }, { name: 'VMESS-H' }],
     Manual: [{ name: 'HTTP-A' }, { name: 'TROJAN-I' }, { name: 'VMESS-H' }], OnlyBad: [{ name: 'TROJAN-I' }],
     Final: [{ name: 'Proxies', isGroup: true }, { name: 'DIRECT' }], Airport: [],
@@ -73,20 +73,20 @@ const action = body => call(ADM + 'api/action', { body: JSON.stringify(body), he
 
 async function seed() {
   for (const [name, url, extra] of [
-    ['Flower', 'https://flower.example.com/sub', {}],
+    ['Aurora', 'https://aurora.example.com/sub', {}],
     ['Nebula', 'https://nebula.example.net/api/sub', { autoUpdate: false, uaPreset: 'v2rayn' }],
     ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM' }],
   ]) await action(Object.assign({ do: 'sub-add', name, url }, extra));
   const subs = JSON.parse(env.store['aether.subs']);
   await action({ do: 'op-add', scope: 's.' + subs[0].id, type: 'rename.delete', form: { patterns: ' IEPL 专线' } });
-  await action({ do: 'op-add', scope: 'g', type: 'rename.flag', form: { mode: 'add', twFlag: '🇹🇼' } });
+  await action({ do: 'op-add', scope: 'g', type: 'rename.flag', form: { mode: 'add' } });
   await action({ do: 'op-add', scope: 'g', type: 'sort.region', form: { regions: 'HK, TW, JP, SG, US' } });
   await serial(() => env.asCron());
   env.resources['https://lumen.example.org/link'] = { status: 503, body: '' };
   await action({ do: 'sub-update', id: subs[2].id });
   const token = JSON.parse(env.store['aether.settings']).token;
-  await call('http://' + HOST + ':8443/aether/' + token + '/Aether.conf', { headers: { 'User-Agent': 'Surge iOS/3456' } });
-  await call('http://' + HOST + ':8443/aether/' + token + '/Aether.yaml', { headers: { 'User-Agent': 'clash-verge/v2.4.2' } });
+  await call('http://' + HOST + ':8443/aether/' + token + '/surge/Aether.conf', { headers: { 'User-Agent': 'Surge iOS/3456' } });
+  await call('http://' + HOST + ':8443/aether/' + token + '/clash/Aether.yaml', { headers: { 'User-Agent': 'clash-verge/v2.4.2' } });
   await action({ do: 'public-admin', enabled: true });
 }
 

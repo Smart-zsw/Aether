@@ -1,5 +1,4 @@
 /** 数据展示：复制框与二维码。 */
-import { useState } from 'preact/hooks';
 import { qrMatrix } from '../../util/qr.js';
 import { toast } from '../lib/toast.js';
 import { CopyButton } from './CopyButton.jsx';

@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { href } from '../lib/router.js';
 import { ago } from '../lib/format.js';
+import { pullText } from '../lib/status.js';
 import { SURGE_LOGO, CLIENT_LOGO } from './logos.js';
 
 let drawnOnce = false;
@@ -105,9 +106,9 @@ export function FlowDiagram({ data }) {
         </div>
         <div class="flow-col" aria-label="客户端订阅">
           {targets.map(t => (
-            <Node key={t.id} nodeRef={reg('t:' + t.id)} to={href('clients')} logo={CLIENT_LOGO[t.id]} name={t.title}
-              count={t.nodes} unit={t.nodes == null ? '' : '个节点'}
-              meta={pubBad ? (publish.state === 'none' ? '尚未发布' : '最新更改未发布') : t.pull ? ago(t.pull.at) + '被拉取' : '尚无客户端拉取'} metaBad={pubBad} />
+            <Node key={t.id} nodeRef={reg('t:' + t.id)} to={href('clients')} cls="compact" logo={CLIENT_LOGO[t.id]} name={t.title}
+              aside={t.nodes == null ? null : <span class="flow-aside">{t.nodes}<small>个节点</small></span>}
+              meta={pubBad ? (publish.state === 'none' ? '尚未发布' : '最新更改未发布') : pullText(t)} metaBad={pubBad} />
           ))}
         </div>
       </div>

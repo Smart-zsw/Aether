@@ -29,24 +29,30 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 
 - **订阅**：填入地址即可，自动识别格式；默认依次以常见客户端的身份下载，并记住成功的那一种；读取流量与到期时间，也可手动填写；可按订阅开关每日自动更新，下载失败时保留上次的节点。
 - **节点处理**：两级规则（各机场、全局），提供筛选、重命名、旗帜、排序、重名处理、快捷设置与自定义脚本；可拖动排序、停用，编辑时实时预览每一步的结果。默认的三条全局规则（筛选信息条目、添加机场标识、重名处理）都可修改、停用或删除。
-- **分发**：生成 Surge 托管配置、mihomo 完整配置与通用订阅；发布前校验策略组引用、节点数量变化与输出格式，未通过时保留当前版本并发送通知；支持回滚、强制发布与导出报告。
+- **分发**：生成 Surge、Clash、Stash、Shadowrocket、Quantumult X、Loon、Surfboard 的配置与通用订阅；发布前校验策略组引用、节点数量变化与输出格式，未通过时保留当前版本并发送通知；支持回滚、强制发布与导出报告。
 - **管理页**：浅色与深色主题，适配手机；总览以流向图展示从机场到各客户端的状态；`⌘K`（`Ctrl+K`）搜索页面、操作、订阅与节点；可开启公网入口，支持两步验证。
 
 ## 支持的协议与客户端
 
-**订阅格式**：Clash / mihomo YAML、Base64、分享链接（ss、ssr、vmess、vless、trojan、hysteria、hysteria2、tuic、wireguard、anytls、socks、http）、Surge / Loon / Quantumult X 节点写法、sing-box JSON，可混在同一份订阅中；无法识别的行会逐行列出原因。
+**订阅格式**：Clash YAML、Base64、节点链接（ss、ssr、vmess、vless、trojan、hysteria、hysteria2、tuic、wireguard、anytls、socks、http）、Surge / Loon / Quantumult X 节点写法、sing-box JSON，可混在同一份订阅中；无法识别的行会逐行列出原因。
 
 **协议**：节点先写入 Surge，其他客户端再从 Surge 配置导出，因此 Surge 不支持的协议不会分发到任何客户端。
 
-| 协议 | Surge | Clash（mihomo） | 通用订阅 |
-|---|:---:|:---:|:---:|
-| Shadowsocks、VMess、VLESS、Trojan、Hysteria 2、TUIC、AnyTLS | ✅ | ✅ | ✅ |
-| SOCKS5、HTTP(S) | ✅ | ✅ | ✅ |
-| Snell、TrustTunnel | ✅ | ✅ | — |
-| SSH（密码认证） | ✅ | 🔑 | — |
-| ShadowsocksR、Hysteria、WireGuard | — | — | — |
+| 协议 | Surge | Clash | Stash | Shadowrocket | Quantumult X | Loon | Surfboard | 通用订阅 |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Shadowsocks、VMess、VLESS、Trojan、AnyTLS | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Hysteria2 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| TUIC | ✅ | ✅ | ✅ | ✅ | — | — | ✅（仅 v5） | ✅ |
+| SOCKS5、HTTP(S) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Snell | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | — |
+| TrustTunnel | ✅ | ✅ | ✅ | — | — | — | — | — |
+| SSH（密码认证） | ✅ | 🔑 | 🔑 | — | — | — | — | — |
+| ShadowsocksR、Hysteria、WireGuard | — | — | — | — | — | — | — | — |
 
-- Shadowsocks 限 Surge 支持的加密方式与插件（obfs、Shadow TLS）；VLESS 支持 REALITY，Trojan 不支持。
+- Shadowsocks 限 Surge 支持的加密方式与插件（obfs、Shadow TLS）；VLESS 支持 REALITY，Trojan 不支持。各客户端不支持的传输方式与参数（如 Quantumult X 的 gRPC、Loon 3.5.3 的 XHTTP）列入导出报告。
+- Quantumult X 1.9.0 起支持 Hysteria2；Hysteria2 的端口跳跃无法写入 Shadowrocket 配置，只使用主端口。
+- Surge 列为写入本机配置；托管配置不包含 TrustTunnel（Surge iOS 不支持），SSH 节点同样需要 🔑。使用 Surge 密钥库私钥认证的 SSH 节点只导出到 Surge 托管配置。
+- 本机手动配置的 WireGuard 节点（带 `[WireGuard]` 段）开启 🔑 后导出到 Surge 托管配置与 Surfboard。
 - 🔑：需在设置中开启「导出含私钥的节点」。
 
 **客户端**：
@@ -55,8 +61,17 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 |---|---|---|
 | Surge（Mac / iOS） | 托管配置：节点、策略组、规则 | ✅ |
 | Clash Verge Rev、Mihomo Party、FlClash、OpenClash 等 mihomo 内核客户端 | 完整配置：节点、策略组、规则 | ✅ |
-| 只需要节点的客户端 | Base64 编码的节点链接 | ✅ |
-| sing-box、Stash、Shadowrocket、Loon、Quantumult X 等 | 各自的完整配置 | 🚧 计划中 |
+| Stash | 托管配置：节点、策略组、规则 | ✅ |
+| Shadowrocket | 配置文件：节点、策略组、规则 | ✅ |
+| Quantumult X | 主配置（策略组、DNS 与部分规则）＋节点资源＋规则资源 | ✅ |
+| Loon | 托管配置：节点、策略组、规则 | ✅ |
+| Surfboard（Android） | 托管配置：节点、策略组、规则 | ✅ |
+| 通用订阅（只需要节点的客户端） | Base64 编码的节点链接 | ✅ |
+| sing-box 等 | 各自的完整配置 | 🚧 计划中 |
+
+- **Quantumult X**：无法在配置中指定自动更新地址，主配置需导入一次。第一个规则集之前的规则与 final 在主配置中，节点与其余规则为远程资源，随 Surge 自动更新；策略组有变化时重新下载主配置。它默认开启「分流匹配优化」，按规则类型而不是书写顺序匹配，需要与 Surge 一致时在设置中关闭。
+- **Loon、Shadowrocket**：会把域名规则排在 IP 规则之前匹配；Aether 按原顺序写出规则，无法改变这一行为。
+- 与客户端内置策略同名的策略组会加后缀改名（如 Shadowrocket 与 Quantumult X 中的 `Proxy` 改为 `Proxy 组`），规则中的引用同步改写。
 
 ## 快速开始
 
@@ -93,10 +108,10 @@ https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.sgmodule
 
 ```ini
 [Proxy Group]
-节点选择 = select, 香港节点, 日本节点, Flower, DIRECT
+节点选择 = select, 香港节点, 日本节点, Nebula, DIRECT
 香港节点 = url-test, include-all-proxies=true, policy-regex-filter=香港|HK
 日本节点 = url-test, include-all-proxies=true, policy-regex-filter=日本|JP
-Flower = select, include-all-proxies=true, policy-regex-filter=^Flower \|
+Nebula = select, include-all-proxies=true, policy-regex-filter=^Nebula \|
 
 [Rule]
 DOMAIN-SET,https://example.com/rules/netflix.list,节点选择,update-interval=86400
@@ -106,7 +121,7 @@ FINAL,节点选择,dns-failed
 
 规则可自行编写，也可引用他人维护的 Surge 格式规则集，例如 [surge-rules](https://github.com/Smart-zsw/surge-rules)、[SukkaW/Surge](https://github.com/SukkaW/Surge)。
 
-**6. 在其他设备上订阅**：在「客户端订阅」中复制地址，或扫码、一键导入；各客户端默认每 24 小时更新。地址泄露时点击「更换地址」，旧地址立即失效。
+**6. 在其他设备上订阅**：在「客户端订阅」中复制地址，或扫码、一键导入。Surge、Surfboard 每 24 小时更新；Clash 类客户端按响应头每 24 小时更新；Stash 也会收到同样的响应头，但官方未说明是否遵循，更新间隔以 Stash 中的设置为准；Loon、Shadowrocket 的更新间隔在客户端中设置；Quantumult X 的节点与规则资源每 24 小时更新，主配置需手动重新下载。地址泄露时点击「更换地址」，旧地址立即失效。
 
 **7. 远程管理**（可选）：在「设置」中开启公网管理入口（默认关闭），入口路径可自定义或随机生成。用 `https://<host>:<port>/aether/<入口路径>/` 与管理密钥登录，建议同时开启两步验证。
 
@@ -121,7 +136,7 @@ FINAL,节点选择,dns-failed
                                                         │
                                 配置重载 / 引擎启动 / 每天 1:00
                                                         ▼
-                            转换 → 校验 → 发布（Surge / Clash / 通用订阅）
+                       转换 → 校验 → 发布（各客户端配置与通用订阅）
                                                         │
               http-request 脚本在 Surge 的 HTTP 代理端口上应答订阅请求
                                                         ▲
@@ -132,19 +147,19 @@ FINAL,节点选择,dns-failed
 
 - **处理顺序**：下载解析 → 该机场的规则（作用于机场原名）→ 全局规则（作用于合并后的列表）→ 重名自动加序号 → 生成 Surge 写法写入 `[Proxy]`。
 - **订阅更新**：开启自动更新的订阅每天 1:00 更新，Surge 启动时补更超过 20 小时未更新的订阅；网络错误重试一次；下载失败或只返回提示信息时保留上次的节点。
-- **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<文件>`，文件为 `Aether.conf`（Surge）、`Aether.yaml`（Clash）、`Aether.txt`（通用订阅）。
-- **规则集**：Surge 托管配置原样保留规则集地址；Clash 配置由 Aether 下载规则集并转换为 mihomo 格式写入。
+- **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<客户端>/Aether.<扩展名>`，例如 `surge/Aether.conf`、`clash/Aether.yaml`，完整地址见管理页「客户端订阅」。
+- **规则集**：客户端能直接读取的规则集原样分发原地址；需要转换时（Quantumult X 的全部规则集、Loon 与 Stash 的 DOMAIN-SET、含客户端不支持条目的规则集等）由 Aether 按客户端格式转换后提供，内容与本机 Surge 当前使用的一致。Clash 配置把规则集按类别转换后直接写入配置。
 - **远程引用**：用 `#!include` 引用的段按展开后的内容导出，其他设备无需访问被引用的地址。
-- **不导出的内容**：Surge 独有的规则类型、仅支持 macOS 的策略类型与本地文件（列入导出报告），以及其他模块注入的内容。
+- **不导出的内容**：Surge 独有的规则类型、仅支持 macOS 的策略类型与本地文件（列入导出报告），以及其他模块注入的内容。重写、脚本与 MITM 只导出到 Surge 与 Shadowrocket；其他客户端不支持或写法不同，列入导出报告。
 
 ## 安全
 
-- **订阅**：令牌为唯一凭据，常数时间比较；同一来源连续失败会被限速。订阅域名上只应答订阅文件与公网管理入口，其他明文请求由模块规则拒绝。
+- **订阅**：令牌为唯一凭据，常数时间比较；同一来源连续失败会被限速。令牌错误但路径为订阅文件或规则集地址的请求不计入失败次数，更换地址后，已导入旧地址的客户端继续拉取也不会让所在来源被限速。订阅域名上只应答订阅文件、规则集与公网管理入口，其他明文请求由模块规则拒绝。
 - **本机入口**：仅在虚拟主机名 `aether.surge` 上提供，路径含管理密钥；不接受经反向代理转发的请求，写操作须同源，密钥错误过多时暂时拒绝。Surge 不向脚本提供请求来源，能使用这台 Mac 代理端口的设备都可访问本机入口，因此代理端口应只对信任的局域网开放。
 - **公网入口**：默认关闭；仅经 HTTPS 访问，使用管理密钥登录，可开启两步验证（TOTP，验证码不可重复使用）；入口路径可随时更换，关闭后返回 404 并注销所有公网会话。
 - **会话**：256 位随机令牌，存于带 `__Host-` 前缀、`Secure`、`HttpOnly`、`SameSite=Strict` 的 Cookie，服务端只保存 SHA-256 摘要；空闲 2 小时或登录 12 小时后失效；管理密钥变更或开关两步验证后，此前的会话失效（执行该操作的会话除外）。
 - **登录限制**：同一来源 15 分钟内失败 5 次锁定 15 分钟；所有来源 15 分钟内累计失败 20 次暂停全部登录 15 分钟；登录成功与触发锁定时发送通知。
-- **写接口**：只接受 `Content-Type: application/json` 的 POST 并校验 Origin；公网入口另外校验 `Sec-Fetch-Site` 与 CSRF 令牌。
+- **写接口**：只接受 `Content-Type: application/json` 的 POST，并校验 Origin 与 `Sec-Fetch-Site`；公网入口另外校验 CSRF 令牌。
 - **自定义脚本**：可执行任意代码，只能在本机管理页添加或修改，公网会话只能使用已保存的脚本。
 - **页面**：不引用外部资源，没有内联脚本与样式；内容安全策略只允许同源的脚本与样式，并启用禁止嵌入框架等安全响应头，公网入口另启用 HSTS。
 
@@ -158,7 +173,7 @@ npm test                  # 构建，并运行单元测试、配置转换测试�
 npm run dev               # 本地预览管理页（Surge 替身环境与示例数据），访问 http://localhost:5173
 ```
 
-运行时测试也可以用 macOS 自带的 JavaScriptCore 运行：
+测试位于 `tests/`：`tests/unit/` 为单元测试（`node --test`），`tests/run.cjs` 为配置转换测试，`tests/runtime.cjs` 为运行时测试。运行时测试也可以用 macOS 自带的 JavaScriptCore 运行：
 
 ```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/runtime.cjs
@@ -170,7 +185,7 @@ npm run dev               # 本地预览管理页（Surge 替身环境与示例�
 - [Lucide](https://lucide.dev)（ISC）：管理页图标；
 - [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill)（MIT）与 [Twemoji](https://github.com/twitter/twemoji)（CC-BY 4.0）：在不显示国旗 emoji 的系统上显示国旗。
 
-Surge 与 mihomo 的图标归各自权利人所有，仅用于标识对应的客户端。
+Surge 及各客户端的图标归各自权利人所有，仅用于标识对应的客户端。
 
 ## 许可证
 

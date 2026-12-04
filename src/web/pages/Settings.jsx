@@ -120,7 +120,7 @@ export function Settings() {
         <>
           <Section title="导出">
             <div class="panel">
-              <Row title="导出含私钥的节点" desc="WireGuard 与 SSH 节点的配置包含私钥，默认不导出给其他客户端。"
+              <Row title="导出含私钥的节点" desc="WireGuard 与 SSH 节点的配置包含私钥或登录密码，默认不导出给其他客户端。"
                 end={<Switch ariaLabel="导出含私钥的节点" checked={d.exportSecrets} onChange={v => act('secrets', { enabled: v })} />} />
             </div>
           </Section>

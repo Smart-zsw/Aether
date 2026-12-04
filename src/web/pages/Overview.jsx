@@ -1,6 +1,7 @@
 import { act } from '../lib/api.js';
 import { useResource } from '../lib/hooks.js';
 import { ago } from '../lib/format.js';
+import { PUBLISH_STATE, pullText } from '../lib/status.js';
 import { Usage } from '../components/Usage.jsx';
 import { href } from '../lib/router.js';
 import { Button, Empty, Kpi, Loading, Notice, PageHead, Section } from '../components/ui.jsx';
@@ -9,8 +10,6 @@ import { CopyButton } from '../components/CopyButton.jsx';
 import { QrButton } from '../components/QrModal.jsx';
 import { Icon } from '../components/icons.jsx';
 import { CLIENT_LOGO } from '../components/logos.js';
-
-const PUBLISH = { ok: ['已发布', 'ok'], failing: ['未通过校验', 'bad'], busy: ['正在生成', 'warn'], none: ['尚未发布', 'bad'] };
 
 /** 下一次每日更新距现在的描述。时间点由服务端按 Surge 所在设备的时区算好（at 为 Unix 秒）。 */
 function nextDaily(at) {
@@ -42,7 +41,7 @@ function ClientMini({ t }) {
       </div>
       <div class="url-box" title={t.url}>{t.url}</div>
       <div class="mini-foot">
-        <span class="faint small">{t.pull ? ago(t.pull.at) + '被拉取' : '尚无客户端拉取'}</span>
+        <span class="faint small">{pullText(t)}</span>
         <div class="card-actions">
           <QrButton size="sm" title={t.title} text={t.importLink || t.url} />
           <CopyButton size="sm" variant="primary" text={t.url} label="复制链接" ariaLabel={'复制 ' + t.title + ' 订阅地址'} />
@@ -64,7 +63,7 @@ export function Overview() {
       <Loading res={res}>{d => {
         const ok = d.subs.filter(s => s.enabled && !s.error && s.downloaded).length;
         const broken = d.subs.filter(s => s.enabled && s.error).length;
-        const [pubText, pubKind] = PUBLISH[d.publish.state];
+        const [pubKind, pubText] = PUBLISH_STATE[d.publish.state];
         return (
           <>
             {d.alerts.length > 0 && (

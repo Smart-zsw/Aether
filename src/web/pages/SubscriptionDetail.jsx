@@ -2,7 +2,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { AUTO_UA, presetName } from '../../subscriptions/ua.js';
 import { act } from '../lib/api.js';
 import { useResource } from '../lib/hooks.js';
-import { ago, bytes, dateTime, daysLeft, expireText, expiryOf } from '../lib/format.js';
+import { ago, dateTime, daysLeft, expiryOf } from '../lib/format.js';
 import { Usage, usageInfo } from '../components/Usage.jsx';
 import { href, navigate } from '../lib/router.js';
 import { Button, Kpi, LinkButton, Loading, Notice, PageHead, Row, Section, Switch } from '../components/ui.jsx';
@@ -11,7 +11,7 @@ import { flagged } from '../lib/flags.js';
 import { SubForm } from './SubForm.jsx';
 
 const FORMAT = {
-  clash: 'Clash / mihomo YAML', 'sing-box': 'sing-box JSON', 'surge-profile': 'Surge 写法的完整配置', 'qx-profile': 'Quantumult X 完整配置',
+  clash: 'Clash YAML', 'sing-box': 'sing-box JSON', 'surge-profile': 'Surge 写法的完整配置', 'quantumult-x-profile': 'Quantumult X 完整配置',
   lines: '节点链接与单行写法', unknown: '未识别',
 };
 const formatName = f => (f.startsWith('base64/') ? 'Base64 编码的' + (FORMAT[f.slice(7)] || f.slice(7)) : FORMAT[f] || f || '—');
@@ -44,10 +44,10 @@ function NodeTable({ nodes }) {
   const real = nodes.filter(n => !n.info);
   const types = useMemo(() => tally(real.map(n => n.type)), [nodes]);
   const regions = useMemo(() => tally(real.map(n => n.region)), [nodes]);
-  const bad = real.filter(n => n.surge).length;
+  const bad = real.filter(n => n.surgeSkip).length;
   const list = useMemo(() => {
     const k = q.trim().toLowerCase();
-    return nodes.filter(n => (!onlyBad || n.surge) && (!type || n.type === type) && (!region || n.region === region) && (!k || (n.name + ' ' + n.type + ' ' + n.server).toLowerCase().includes(k)));
+    return nodes.filter(n => (!onlyBad || n.surgeSkip) && (!type || n.type === type) && (!region || n.region === region) && (!k || (n.name + ' ' + n.type + ' ' + n.server).toLowerCase().includes(k)));
   }, [nodes, q, onlyBad, type, region]);
   return (
     <div class="panel">
@@ -72,7 +72,7 @@ function NodeTable({ nodes }) {
                 <td><span class="tag">{n.type}</span></td>
                 <td class="hide-narrow muted nowrap">{n.region ? flagged(n.region) : '—'}</td>
                 <td class="hide-narrow mono muted">{n.server}:{n.port}</td>
-                <td>{n.info ? <span class="small muted">信息条目，不写入</span> : n.surge ? <span class="small" style={{ color: 'var(--warn)' }}>不支持：{n.surge}</span> : <span class="small muted">支持</span>}</td>
+                <td>{n.info ? <span class="small muted">信息条目，不写入</span> : n.surgeSkip ? <span class="small" style={{ color: 'var(--warn)' }}>不支持：{n.surgeSkip}</span> : <span class="small muted">支持</span>}</td>
               </tr>
             ))}
           </tbody>

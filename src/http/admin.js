@@ -1,7 +1,7 @@
 /**
  * 管理页应答。两个入口提供同一个单页应用：
  *
- * - 本机入口：虚拟主机 aether.surge，路径前缀 /aether/<管理密钥>/，只能从本机 Surge 访问。
+ * - 本机入口：虚拟主机 aether.surge，路径前缀 /aether/<管理密钥>/，经这台 Mac 的 Surge 代理端口访问（能使用该代理端口的设备都能到达）。
  * - 公网入口：默认关闭，在设置中开启后位于订阅域名下的 /aether/<入口标识>/（开启时随机生成，可在设置中更换），
  *   经反向代理以 HTTPS 访问；使用管理密钥（及可选的两步验证码）登录，凭会话 Cookie 访问。
  *
@@ -35,7 +35,7 @@ const ICON = 'assets/icon.' + WEB.hash + '.svg';
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /** 管理页的安全响应头；secure 为真时（经 HTTPS 访问的公网入口）加 HSTS。 */
-export function securityHeaders(secure, type) {
+function securityHeaders(secure, type) {
   const h = {
     'Content-Type': type || 'text/html; charset=utf-8',
     'Content-Security-Policy': CSP,

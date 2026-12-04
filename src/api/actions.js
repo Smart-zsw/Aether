@@ -6,7 +6,7 @@
  * 订阅或规则变化后立即同步 [Proxy]；Surge 随之重载配置并触发重新导出。
  */
 import { loadSettings, readSettings, saveSettings, rotateToken, newPublicSlug } from '../runtime/settings.js';
-import { K, logEvent, now, randomBytes, randomToken, swrite } from '../runtime/env.js';
+import { logEvent, now, randomBytes, randomToken } from '../runtime/env.js';
 import { loadSubs, saveSubs, fetchSub, syncProxy, refreshSubs, subData, dropSubData, refreshSummaries } from '../subscriptions/index.js';
 import { CUSTOM_UA, DEFAULT_UA_PRESET, isUaPreset } from '../subscriptions/ua.js';
 import { regenerate, forcePublish, rollback, refreshExternal } from '../export/publish.js';
@@ -302,7 +302,7 @@ const ACTIONS = {
   async regen(args) {
     const x = await regenerate(args, 'manual', { full: true, manual: true });
     if (x.busy) return { ok: true, message: '已有生成任务在执行，结束后会自动再生成一次' };
-    return { ok: !x.failed, message: x.failed ? '校验未通过，未发布' : '已重新生成' };
+    return { ok: !x.failed, message: x.failed ? '未通过校验，未发布' : '已重新生成' };
   },
   async refresh(args) {
     await refreshExternal();
@@ -321,7 +321,7 @@ const ACTIONS = {
   },
 };
 
-/** 重新生成结果的补充说明：正在生成时已排队，校验未通过时说明未发布。 */
+/** 重新生成结果的补充说明：正在生成时已排队，未通过校验时说明未发布。 */
 function regenNote(x) {
   if (x.busy) return '，正在进行的生成结束后会按新设置再生成一次';
   if (x.failed) return '，但重新生成未通过校验';

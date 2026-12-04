@@ -73,7 +73,7 @@ function buildSummary(d, infoArgs) {
 }
 
 /** 保存订阅数据，并同步更新摘要。 */
-export function saveSubData(id, d) {
+function saveSubData(id, d) {
   swrite(K.subData + id, d);
   swrite(subSummaryKey(id), buildSummary(d, activeInfoArgs()));
 }
@@ -237,19 +237,19 @@ export function runPipeline(subs = loadSubs(), settings = readSettings()) {
     if (s.enabled === false) continue;
     const d = subData(s.id);
     if (!d.nodes) continue;
-    const r = applyOperators(withSource(d.nodes, s), subOps(s), { target: 'Surge' });
+    const r = applyOperators(withSource(d.nodes, s), subOps(s));
     // 脚本规则新建的节点没有来源，这里统一补上
     const out = withSource(r.nodes, s);
     perSub[s.id] = { input: d.nodes.length, steps: r.steps, output: out.length };
     merged = merged.concat(out);
   }
-  const g = applyOperators(merged, settings.globalOps || [], { target: 'Surge' });
+  const g = applyOperators(merged, settings.globalOps || []);
   const nodes = dedupe(g.nodes);
   const opts = surgeProduceOpts();
   const out = [], skipped = [];
   for (const n of nodes) {
     const r = nodeToSurge(n, opts);
-    if (r.line) out.push({ name: n.name, line: r.line, node: n, sub: n[SOURCE] ? n[SOURCE].id : '' }); else skipped.push({ name: n.name, reason: r.skip });
+    if (r.out) out.push({ name: n.name, line: r.out, node: n, sub: n[SOURCE] ? n[SOURCE].id : '' }); else skipped.push({ name: n.name, reason: r.skip });
   }
   return { nodes, perSub, merged, globalSteps: g.steps, globalOrigins: g.origins, lines: out, skipped };
 }
@@ -283,7 +283,7 @@ export async function syncProxy() {
         let i = 2, name;
         do { name = node.name + ' ' + i++; } while (taken.has(name));
         node = { ...node, name };
-        line = nodeToSurge(node, opts).line;
+        line = nodeToSurge(node, opts).out;
       }
       taken.add(node.name);
       managed.push({ name: node.name, node, sub: item.sub });
@@ -338,5 +338,3 @@ export function subsUserinfo() {
   const on = loadSubs().filter(s => s.enabled !== false);
   return on.length === 1 ? subSummaryOf(on[0].id).userinfo || null : null;
 }
-
-export { parseUserinfo } from './traffic.js';

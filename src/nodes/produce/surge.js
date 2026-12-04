@@ -5,25 +5,19 @@
  */
 import { proxyNameForLine } from '../../surge/parse.js';
 import { q } from '../../util/text.js';
+import { mbps } from '../model.js';
+import { REASON } from '../../targets/reason.js';
 
-export const SURGE_SS_CIPHERS = new Set(['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', 'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm',
+const SS_CIPHERS = new Set(['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', 'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm',
   'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', 'rc4', 'rc4-md5', 'aes-128-cfb', 'aes-192-cfb', 'aes-256-cfb', 'aes-128-ctr', 'aes-192-ctr',
   'aes-256-ctr', 'salsa20', 'chacha20', 'chacha20-ietf', 'none']);
 const IP_VERSION = { dual: 'dual', ipv4: 'v4-only', ipv6: 'v6-only', 'ipv4-prefer': 'prefer-v4', 'ipv6-prefer': 'prefer-v6' };
 const CLIENT_FP = { chrome: 'chromium-155', edge: 'chromium-155', chromium: 'chromium-155', ios: 'apple-26', safari: 'apple-26' };
 const VMESS_CIPHER = { 'chacha20-poly1305': 'chacha20-ietf-poly1305', 'aes-128-gcm': 'aes-128-gcm', none: 'none', auto: 'auto', zero: 'none' };
 
-/** mihomo 的带宽写法（纯数字为 Mbps，也可带单位如 "1 Gbps"、"500 Kbps"）换算为 Surge 使用的整数 Mbps。 */
-export function mbps(v) {
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)(?:bps|b)?\s*$/i.exec(String(v == null ? '' : v));
-  if (!m) return undefined;
-  const r = Number(m[1]) * ({ k: 0.001, m: 1, g: 1000, t: 1e6 }[m[2].toLowerCase()] || 1);
-  return r >= 1 ? Math.round(r) : undefined;
-}
-
 /**
  * opts.clientFingerprint / opts.ech：目标 Surge 是否支持 client-fingerprint、ech-config（Mac 6.13 / iOS 6.1 起）。
- * 返回 {line} 或 {skip}。
+ * 返回 {out} 或 {skip}。
  */
 export function nodeToSurge(n, opts = {}) {
   const P = [];
@@ -44,7 +38,7 @@ export function nodeToSurge(n, opts = {}) {
   };
   const ws = (allowed) => {
     if (!n.network) return null;
-    if (n.network !== 'ws' || !allowed.includes('ws')) return 'Surge 的 ' + n.type + ' 不支持 ' + n.network + ' 传输';
+    if (n.network !== 'ws' || !allowed.includes('ws')) return n.type + ' 不支持 ' + n.network + ' 传输';
     const o = n['ws-opts'] || {};
     add('ws', true);
     add('ws-path', o.path || '/');
@@ -67,13 +61,13 @@ export function nodeToSurge(n, opts = {}) {
       if (n.udp) add('udp-relay', true);
       break;
     case 'ss':
-      if (!SURGE_SS_CIPHERS.has(n.cipher)) return { skip: 'Surge 不支持加密方式 ' + n.cipher };
+      if (!SS_CIPHERS.has(n.cipher)) return { skip: REASON.cipher(n.cipher) };
       type = 'ss';
       add('encrypt-method', n.cipher); add('password', n.password);
       if (n.udp) add('udp-relay', true);
       if (n.plugin === 'obfs') { const o = n['plugin-opts'] || {}; add('obfs', o.mode || 'http'); add('obfs-host', o.host); }
       else if (n.plugin === 'shadow-tls') addStls(n['plugin-opts'] || {});
-      else if (n.plugin) return { skip: 'Surge 不支持 ss 插件 ' + n.plugin };
+      else if (n.plugin) return { skip: REASON.ssPlugin(n.plugin) };
       break;
     case 'snell':
       type = 'snell';
@@ -89,7 +83,7 @@ export function nodeToSurge(n, opts = {}) {
     case 'vmess':
       type = 'vmess';
       add('username', n.uuid);
-      if (VMESS_CIPHER[n.cipher || 'auto'] === undefined) return { skip: 'Surge 不支持 VMess 加密方式 ' + n.cipher };
+      if (VMESS_CIPHER[n.cipher || 'auto'] === undefined) return { skip: REASON.vmessCipher(n.cipher) };
       if ((n.cipher || 'auto') !== 'auto') add('encrypt-method', VMESS_CIPHER[n.cipher]);
       if (!n.alterId) add('vmess-aead', true);
       if (n.tls) { add('tls', true); err = tls(); }
@@ -110,7 +104,7 @@ export function nodeToSurge(n, opts = {}) {
       } else err = err || ws(['ws']);
       break;
     case 'trojan':
-      if (n['reality-opts']) return { skip: 'Surge 的 Trojan 不支持 REALITY' };
+      if (n['reality-opts']) return { skip: 'Trojan 不支持 REALITY' };
       type = 'trojan';
       add('password', n.password);
       err = tls() || ws(['ws']);
@@ -122,7 +116,7 @@ export function nodeToSurge(n, opts = {}) {
       if (n.ports) add('port-hopping', n.ports.split(',').join(';'));
       break;
     case 'hysteria2':
-      if (n.obfs && !['salamander', 'gecko'].includes(n.obfs)) return { skip: 'Surge 不支持 Hysteria 2 混淆 ' + n.obfs };
+      if (n.obfs && !['salamander', 'gecko'].includes(n.obfs)) return { skip: '不支持 Hysteria2 混淆 ' + n.obfs };
       type = 'hysteria2';
       add('password', n.password);
       err = tls();
@@ -148,10 +142,8 @@ export function nodeToSurge(n, opts = {}) {
       type = 'ssh';
       add('username', n.username); add('password', n.password);
       break;
-    case 'ssr': return { skip: 'Surge 不支持 SSR' };
-    case 'hysteria': return { skip: 'Surge 不支持 Hysteria v1' };
-    case 'wireguard': return { skip: 'Surge 的 WireGuard 需要单独的配置段，暂不支持写入' };
-    default: return { skip: 'Surge 不支持的节点类型 ' + n.type };
+    case 'wireguard': return { skip: 'WireGuard 需要单独的配置段，暂不支持写入' };
+    default: return { skip: REASON.unsupportedNode(n.type) };
   }
   if (err) return { skip: err };
   if (n.tfo) add('tfo', true);
@@ -159,5 +151,5 @@ export function nodeToSurge(n, opts = {}) {
   if (n['dialer-proxy']) add('underlying-proxy', n['dialer-proxy']);
   if (n['shadow-tls-opts']) addStls(n['shadow-tls-opts']);
   const port = n.port || Number(String(n.ports).split(/[,-]/)[0]);
-  return { line: proxyNameForLine(n.name) + ' = ' + [type, n.server, port].concat(P).join(', ') };
+  return { out: proxyNameForLine(n.name) + ' = ' + [type, n.server, port].concat(P).join(', ') };
 }

@@ -77,7 +77,7 @@ export function SubForm({ sub, onClose }) {
         <div class="form">
           <Field label="订阅列表" id="sf-batch" full hint="每行一个：「名称 | 订阅地址」，或只填地址（以域名命名）。其余设置使用下方的默认值，添加后可逐个修改。">
             <textarea id="sf-batch" class="textarea" rows={7} value={batch} onInput={e => setBatch(e.currentTarget.value)}
-              placeholder={'Flower | https://example.com/sub?token=…\nhttps://another.example.net/api/sub'} />
+              placeholder={'Nebula | https://example.com/sub?token=…\nhttps://another.example.net/api/sub'} />
           </Field>
           {batchItems.length > 0 && (
             <div class="full panel batch-preview">
@@ -91,7 +91,7 @@ export function SubForm({ sub, onClose }) {
       ) : (
       <form class="form" onSubmit={submit}>
         <Field label="名称" id="sf-name" hint="用于区分机场，默认也作为节点名称的前缀">
-          <input id="sf-name" class="input" value={f.name} maxLength={40} placeholder="例如 Flower" onInput={e => set('name', e.currentTarget.value)} required />
+          <input id="sf-name" class="input" value={f.name} maxLength={40} placeholder="例如 Nebula" onInput={e => set('name', e.currentTarget.value)} required />
         </Field>
         <Field label="下载身份" id="sf-ua" hint="「自动」会依次尝试多种客户端身份，直到拿到节点，并记住成功的那种；订阅地址是哪种客户端的格式都可以">
           <select id="sf-ua" class="select" value={f.uaPreset} onChange={e => set('uaPreset', e.currentTarget.value)}>
@@ -103,7 +103,7 @@ export function SubForm({ sub, onClose }) {
             <input id="sf-uacustom" class="input mono" value={f.ua} placeholder="例如 clash-verge/v2.4.0" onInput={e => set('ua', e.currentTarget.value)} />
           </Field>
         )}
-        <Field label="订阅地址" id="sf-url" full hint={isNew ? '机场提供的订阅地址；Clash、Base64、各协议链接、Surge、Quantumult X、Loon、sing-box 等格式都能识别' : '当前：' + sub.url + '。留空则保持不变'}>
+        <Field label="订阅地址" id="sf-url" full hint={isNew ? '机场提供的订阅地址；Clash、Base64、节点链接、Surge、Quantumult X、Loon、sing-box 等格式都能识别' : '当前：' + sub.url + '。留空则保持不变'}>
           <input id="sf-url" class="input mono" type="url" value={f.url} placeholder={isNew ? 'https://' : '留空则保持不变'} onInput={e => set('url', e.currentTarget.value)} required={isNew} />
         </Field>
         <Field label="机场标识" full hint="由全局规则「添加机场标识」加到节点名称中，用来区分多个机场的节点；格式可在节点处理中修改，删除该规则则都不加">

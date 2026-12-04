@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { sha1Bytes } from '../src/util/sha1.js';
-import { sha256Bytes, sha256Hex, toHex } from '../src/util/sha256.js';
-import { hmacSha1, base32Encode, totp, verifyTotp } from '../src/auth/otp.js';
-import { utf8Encode } from '../src/util/base64.js';
+import { sha1Bytes } from '../../src/util/sha1.js';
+import { sha256Bytes, sha256Hex, toHex } from '../../src/util/sha256.js';
+import { hmacSha1, base32Encode, totp, verifyTotp } from '../../src/auth/otp.js';
+import { utf8Encode } from '../../src/util/base64.js';
 
 const B = s => utf8Encode(s);
 

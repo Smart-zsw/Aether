@@ -28,7 +28,7 @@ jobs:
         run: git diff --exit-code dist/Aether.js
 
       - name: 单元测试
-        run: node --test test/
+        run: node --test tests/unit/
 
       - name: 配置转换测试
         run: node tests/run.cjs out
@@ -48,5 +48,5 @@ jobs:
         run: |
           mkdir -p home
           ./mihomo -v
-          ./mihomo -d home -t -f out/sample.yaml
-          ./mihomo -d home -t -f out/strict.yaml
+          ./mihomo -d home -t -f out/sample.clash.yaml
+          ./mihomo -d home -t -f out/sample.clash.strict.yaml

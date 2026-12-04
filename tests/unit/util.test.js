@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeBase64, decodeBase64, looksLikeBase64 } from '../src/util/base64.js';
-import { parseUri, buildQuery } from '../src/util/uri.js';
+import { encodeBase64, decodeBase64, looksLikeBase64 } from '../../src/util/base64.js';
+import { parseUri, buildQuery } from '../../src/util/uri.js';
 
 test('Base64 与 Node 实现一致（含 UTF-8 与 URL 安全）', () => {
   for (const s of ['', 'f', 'fo', 'foo', '中文🎉', 'a+b/c?d=e']) {
@@ -11,7 +11,7 @@ test('Base64 与 Node 实现一致（含 UTF-8 与 URL 安全）', () => {
   }
   assert.equal(decodeBase64('not base64!'), null);
   assert.equal(looksLikeBase64('dHJvamFuOi8vcEBhLmNvbTo0NDM='), true);
-  assert.equal(looksLikeBase64('trojan://p@a.com:443'), false);
+  assert.equal(looksLikeBase64('trojan://p@a.example.com:443'), false);
 });
 
 test('URI 解析', () => {

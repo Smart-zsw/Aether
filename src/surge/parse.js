@@ -2,27 +2,29 @@ import { hasOwn, isComment, lines, q, quote, splitTop, unq } from '../util/text.
 
 // ───────────────────────────── Surge 配置解析 ─────────────────────────────
 
-export const BUILTIN = {
+/** Surge 的内置策略名。 */
+const SURGE_BUILTINS = {
   DIRECT: 'DIRECT', REJECT: 'REJECT', 'REJECT-DROP': 'REJECT-DROP', 'REJECT-NO-DROP': 'REJECT-NO-DROP',
   'REJECT-TINYGIF': 'REJECT-TINYGIF', CELLULAR: 'CELLULAR', 'CELLULAR-ONLY': 'CELLULAR-ONLY', HYBRID: 'HYBRID', 'NO-HYBRID': 'NO-HYBRID',
 };
+/** 内置策略的别名节点（如 MyDirect = direct）：节点类型 → 对应的内置策略名。 */
+export const ALIAS_TYPES = { direct: 'DIRECT', reject: 'REJECT', 'reject-drop': 'REJECT-DROP', 'reject-no-drop': 'REJECT-NO-DROP', 'reject-tinygif': 'REJECT-TINYGIF' };
 export function builtinName(name) {
   const u = String(name).toUpperCase();
-  return hasOwn(BUILTIN, u) ? u : null;
+  return hasOwn(SURGE_BUILTINS, u) ? u : null;
 }
 
 /** 把整段配置文本切成 {段名: 文本}。 */
 export function splitSections(text) {
-  const out = {}, order = [];
+  const out = {};
   let cur = null, buf = [];
   const flush = () => { if (cur !== null) { out[cur] = (out[cur] ? out[cur] + '\n' : '') + buf.join('\n'); } buf = []; };
   for (const ln of lines(text)) {
     const m = /^\s*\[([^\]]+)\]\s*$/.exec(ln);
-    if (m) { flush(); cur = m[1].trim(); if (!order.includes(cur)) order.push(cur); continue; }
+    if (m) { flush(); cur = m[1].trim(); continue; }
     if (cur !== null) buf.push(ln);
   }
   flush();
-  out.__order = order;
   return out;
 }
 
@@ -39,14 +41,14 @@ export function parseKV(text) {
 }
 export function kvGet(kvs, key) { for (let i = kvs.length - 1; i >= 0; i--) if (kvs[i].key === key) return kvs[i].value; return undefined; }
 
-export const NO_ADDRESS_TYPES = { direct: 1, reject: 1, 'reject-drop': 1, 'reject-no-drop': 1, 'reject-tinygif': 1, wireguard: 1, tailscale: 1, external: 1 };
-export const POSITIONAL_AUTH_TYPES = { http: 1, https: 1, socks5: 1, 'socks5-tls': 1, ssh: 1 };
+const NO_ADDRESS_TYPES = { direct: 1, reject: 1, 'reject-drop': 1, 'reject-no-drop': 1, 'reject-tinygif': 1, wireguard: 1, tailscale: 1, external: 1 };
+const POSITIONAL_AUTH_TYPES = { http: 1, https: 1, socks5: 1, 'socks5-tls': 1, ssh: 1 };
 
 /**
  * 切出「名称 = 内容」里的名称与内容。名称可以用双引号包裹（其中可含 = 并以 \" \\ 转义），
  * 与 proxyNameForLine 的写法互逆。
  */
-export function splitNameLine(line) {
+function splitNameLine(line) {
   const s = String(line);
   const lead = s.length - s.trimStart().length;
   if (s[lead] === '"') {
@@ -111,9 +113,10 @@ export function proxyNameForLine(n) {
   return /[=,"]/.test(n) || n !== n.trim() || isComment(n) ? quote(n) : n;
 }
 
-export const GROUP_PARAM_KEYS = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
+/** 策略组参数名。subnet / ssid 组中不在其中的键都是条件（包括旧式 ssid 组的 cellular）。 */
+const GROUP_PARAM_KEYS = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
   'external-policy-modifier', 'external-policy-name-prefix', 'interval', 'tolerance', 'timeout', 'evaluate-before-use', 'persistent',
-  'policy-priority', 'hidden', 'no-alert', 'icon-url', 'category', 'underlying-proxy', 'url', 'max-timeout', 'default', 'cellular']);
+  'policy-priority', 'hidden', 'no-alert', 'icon-url', 'category', 'underlying-proxy', 'url', 'max-timeout', 'default']);
 
 /** 解析一行 [Proxy Group]。 */
 export function parseGroupLine(line) {
@@ -132,8 +135,7 @@ export function parseGroupLine(line) {
       const key = t.slice(0, e).trim();
       const lk = key.toLowerCase();
       if (type === 'subnet' || type === 'ssid') {
-        if (lk === 'default') g.params.push(['default', unq(t.slice(e + 1))]);
-        else if (GROUP_PARAM_KEYS.has(lk)) g.params.push([lk, unq(t.slice(e + 1))]);
+        if (GROUP_PARAM_KEYS.has(lk)) g.params.push([lk, unq(t.slice(e + 1))]);
         else g.subnet.push([key, unq(t.slice(e + 1))]);
         continue;
       }
@@ -168,7 +170,7 @@ export function parseRule(line, withPolicy) {
   return r;
 }
 
-export function parseLogicalBody(body) {
+function parseLogicalBody(body) {
   let s = body.trim();
   if (s[0] === '(' && s[s.length - 1] === ')') s = s.slice(1, -1).trim();
   const items = splitTop(s);

@@ -10,8 +10,9 @@ import { normalizeNode, nodeIdentity, NodeError } from '../model.js';
 import { detectRegion as detectByName, detectNodeRegion as detectRegion, regionByCode, removeFlags, REGION } from './regions.js';
 import { compileRegex } from './regex.js';
 import { dedupeFormat } from './dedupe-format.js';
+import { DEFAULT_INFO_KEYWORDS, DEFAULT_INFO_ARGS } from './info-keywords.js';
 
-export { compileRegex };
+export { DEFAULT_INFO_ARGS };
 
 /**
  * 节点来源（Symbol 键，不会写入保存的节点）：{id, name, tag}，由流水线在执行各订阅的规则之前附上，
@@ -20,9 +21,6 @@ export { compileRegex };
 export const SOURCE = Symbol('aether.source');
 export const DEFAULT_SOURCE_TEMPLATE = '{tag} | {name}';
 
-import { DEFAULT_INFO_KEYWORDS, DEFAULT_INFO_ARGS } from './info-keywords.js';
-
-export { DEFAULT_INFO_KEYWORDS, DEFAULT_INFO_ARGS };
 const BAD_SERVER = /^(127\.|0\.0\.0\.0$|localhost$|::1?$|1\.1\.1\.1$|8\.8\.8\.8$|example\.(com|org|net)$)/i;
 /** 名称本身是网址：末段为常见的网站后缀（节点常用的「HK.IEPL」「JP.NTT」之类不算）。 */
 const WEBSITE = /^[\w-]+(\.[\w-]+)*\.(com|net|org|pw|cc|me|io|co|xyz|top|club|cloud|vip|link|app|dev|site|online|info|icu|fun|shop|store|live|pro|ink|one|cn|xin|work|ltd|tech|space|life|world|best|plus|run|biz|moe|tv|ws|fit|win|art)$/i;
@@ -51,7 +49,7 @@ export function infoIndexes(nodes, a = {}) {
 
 const keepOrDrop = (mode, hit) => (mode === 'drop' ? !hit : hit);
 
-/** 各规则的实现：(nodes, args, ctx) → nodes。 */
+/** 各规则的实现：(nodes, args) → nodes。 */
 const OPERATORS = {
   /** 正则筛选：{patterns: [正则], mode: 'keep' | 'drop'}，任一正则命中名称即视为命中。 */
   'filter.regex': (nodes, a) => {
@@ -104,14 +102,13 @@ const OPERATORS = {
     const res = [].concat(a.patterns || []).filter(Boolean).map(p => compileRegex(p, 'gi'));
     return nodes.map(n => ({ ...n, name: res.reduce((s, r) => s.replace(r, ''), n.name).replace(/\s+/g, ' ').trim() }));
   },
-  /** 旗帜：{mode: 'add' | 'remove', twFlag: '🇨🇳' | '🇹🇼'}。add 会先移除已有旗帜，再按识别出的地区添加；台湾默认 🇨🇳。 */
+  /** 旗帜：{mode: 'add' | 'remove'}。add 会先移除已有旗帜，再按识别出的地区添加（见 regions.js 的 REGIONS）。 */
   'rename.flag': (nodes, a) => nodes.map(n => {
     const bare = removeFlags(n.name);
     if (a.mode === 'remove') return { ...n, name: bare };
     const r = detectRegion(n);
     if (!r) return { ...n, name: bare };
-    const flag = r.code === 'TW' && a.twFlag ? a.twFlag : r.flag;
-    return { ...n, name: flag + ' ' + bare, [REGION]: r.code };
+    return { ...n, name: r.flag + ' ' + bare, [REGION]: r.code };
   }),
   /**
    * 添加机场标识：{template}，可用 {tag}（节点所属订阅的机场标识）与 {name}（当前名称）。
@@ -159,17 +156,17 @@ const OPERATORS = {
   }),
   /**
    * 脚本：{code}。代码作为函数体执行，参数为 (nodes, ctx)，须返回节点数组。
-   * ctx 提供 detectRegion、regionByCode、removeFlags，以及只读的 target。
+   * ctx 提供 detectRegion、regionByCode、removeFlags，以及节点写入的平台 platform（固定为 Surge）。
    * 脚本是受信任的代码（只能在本机管理页添加或修改）。Surge 的脚本接口名以同名参数遮蔽，避免脚本误用，但这并不构成隔离。
    * 节点以副本传入；脚本原样返回或修改的副本对应回原节点，追踪标记、来源与旗帜规则记下的地区得以保留。
    */
-  'script': (nodes, a, ctx) => {
+  'script': (nodes, a) => {
     let fn;
     try { fn = new Function('nodes', 'ctx', ...SCRIPT_SHADOWED, '"use strict";\n' + String(a.code || 'return nodes;')); }
     catch (e) { throw new Error('脚本语法错误：' + e.message); }
     const copies = JSON.parse(JSON.stringify(nodes));
     const origin = new Map(copies.map((c, i) => [c, nodes[i]]));
-    const out = fn(copies, Object.freeze({ detectRegion: detectByName, regionByCode, removeFlags, target: ctx.target || 'Surge' }));
+    const out = fn(copies, Object.freeze({ detectRegion: detectByName, regionByCode, removeFlags, platform: 'Surge' }));
     if (!Array.isArray(out)) throw new Error('脚本必须返回节点数组');
     const used = new Set();
     return out.map((n, i) => {
@@ -228,11 +225,11 @@ export function dedupe(nodes, a = {}) {
 const TRACK = Symbol('aether.track');
 
 /**
- * 按顺序执行规则。ctx = {target}。
+ * 按顺序执行规则。
  * 返回 {nodes, steps: [{index, type, before, after, removed: [名称], removedIdx: [序号], renamed: [[旧, 新]], error}], origins}。
  * 某一步的结果中有不带追踪标记的节点（脚本新建的节点）时无法逐个对照，该步的 removed / removedIdx / renamed 省略。
  */
-export function applyOperators(nodes, ops, ctx = {}) {
+export function applyOperators(nodes, ops) {
   let cur = nodes.map((n, i) => ({ ...n, [TRACK]: i }));
   const steps = [];
   (ops || []).forEach((op, index) => {
@@ -241,7 +238,7 @@ export function applyOperators(nodes, ops, ctx = {}) {
     const fn = OPERATORS[op.type];
     try {
       if (!fn) throw new Error('未知的规则类型 ' + op.type);
-      let next = fn(cur, op.args || {}, ctx);
+      let next = fn(cur, op.args || {});
       step.after = next.length;
       if (next.every(n => n[TRACK] !== undefined)) {
         const byId = new Map(cur.map(n => [n[TRACK], n.name]));

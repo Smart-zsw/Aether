@@ -30,7 +30,7 @@ export function utf8Encode(str) {
 }
 
 /** UTF-8 字节数组 → 字符串；无效序列以 U+FFFD 代替。 */
-export function utf8Decode(bytes) {
+function utf8Decode(bytes) {
   let out = '';
   for (let i = 0; i < bytes.length;) {
     const b = bytes[i];
@@ -54,7 +54,7 @@ export function utf8Decode(bytes) {
 }
 
 /** 字节数组 → Base64。urlSafe 时使用 -_ 且不补 =。 */
-export function bytesToBase64(bytes, urlSafe) {
+function bytesToBase64(bytes, urlSafe) {
   let out = '';
   let i = 0;
   for (; i + 2 < bytes.length; i += 3) {
@@ -73,7 +73,7 @@ export function bytesToBase64(bytes, urlSafe) {
 }
 
 /** Base64（标准或 URL 安全，补位可省略，允许夹杂空白）→ 字节数组；含非法字符时返回 null。 */
-export function base64ToBytes(input) {
+function base64ToBytes(input) {
   const s = String(input).replace(/[\s=]+/g, '');
   if (s.length % 4 === 1) return null;
   const out = [];
@@ -101,4 +101,11 @@ export function decodeBase64(input) {
 export function looksLikeBase64(input) {
   const s = String(input).replace(/\s+/g, '');
   return s.length >= 8 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(s) && s.length % 4 !== 1;
+}
+
+/** 标准 Base64（带补位符）解码后的字节数；不合法时返回 -1。 */
+export function base64Len(s) {
+  s = String(s || '');
+  if (!s || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return -1;
+  return s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0);
 }

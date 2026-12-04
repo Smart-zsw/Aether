@@ -10,7 +10,7 @@ import { Icon } from '../components/icons.jsx';
 import { flagged } from '../lib/flags.js';
 import { SubForm } from './SubForm.jsx';
 
-export function subStatus(s) {
+function subStatus(s) {
   if (!s.enabled) return <Pill kind="off">已停用</Pill>;
   if (s.error) return <Pill kind="bad">下载失败</Pill>;
   if (!s.downloaded) return <Pill kind="warn">未下载</Pill>;

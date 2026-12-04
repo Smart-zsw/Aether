@@ -41,7 +41,7 @@ export function q(s) {
   return /^[A-Za-z0-9_.:\/@+\-*?=]+$/.test(s) ? s : quote(s);
 }
 
-/** 策略名在分组成员里的写法：只有简单名称不加引号。 */
+/** 策略名在策略组成员里的写法：只有简单名称不加引号。 */
 export function qName(s) {
   s = String(s);
   return /^[A-Za-z0-9_\-.]+$/.test(s) ? s : quote(s);
@@ -55,7 +55,10 @@ export function lines(text) { return String(text || '').split(/\r?\n/); }
 export function bool(v) { return /^(true|1|on|yes)$/i.test(String(v).trim()); }
 export function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
-/** 64 位 FNV-1a（两个 32 位拼接），用于缓存键、ETag 与变化检测。 */
+/**
+ * 16 位十六进制的非加密哈希：标准的 32 位 FNV-1a，拼接一个换用乘数并混入前者的 32 位变体。
+ * 用于缓存键、ETag 与变化检测，不能用于安全用途。
+ */
 export function hash(str) {
   str = String(str);
   let h1 = 0x811c9dc5, h2 = 0x01000193 ^ 0x9e3779b9;
@@ -73,8 +76,8 @@ export function maskUrl(u) {
   return m ? m[1] + m[2] + '/…' : (String(u).length > 24 ? String(u).slice(0, 12) + '…' : String(u));
 }
 
-/** 中文域名等非 ASCII 域名转 punycode（RFC 3492）。 */
-export function punycodeLabel(label) {
+/** 域名中的一段非 ASCII 标签转 punycode（RFC 3492）。 */
+function punycodeLabel(label) {
   const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
   const input = Array.from(label).map(c => c.codePointAt(0));
   let n = 128, delta = 0, bias = 72, output = '';
@@ -116,8 +119,16 @@ export function punycodeLabel(label) {
   }
   return 'xn--' + output;
 }
+/** 中文域名等非 ASCII 域名转 punycode，ASCII 部分转小写。 */
 export function toAsciiDomain(d) {
   d = String(d);
   if (/^[\x00-\x7f]*$/.test(d)) return d.toLowerCase();
   return d.split('.').map(l => (/^[\x00-\x7f]*$/.test(l) ? l.toLowerCase() : punycodeLabel(l.toLowerCase()))).join('.');
+}
+
+/** 版本号比较（以 . 分隔的数字，缺少的段按 0）：a 较新时为正数，较旧时为负数，相同时为 0。 */
+export function compareVersion(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
 }

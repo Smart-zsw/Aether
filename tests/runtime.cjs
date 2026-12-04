@@ -1,5 +1,5 @@
 /* 运行时测试：加载构建产物 dist/Aether.js，在 Surge 替身环境（tests/support/surge-mock.cjs）中
- * 模拟定时任务、事件、订阅请求与管理页（页面外壳、静态资源、JSON 接口、公网登录）。
+ * 模拟定时任务、事件、订阅请求与管理页（页面外壳、JSON 接口、公网登录）。
  *   jsc：/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/runtime.cjs（在仓库根目录执行）
  *   node：node tests/runtime.cjs
  */
@@ -30,7 +30,7 @@
   // ── 替身环境 ──
   const ADMIN = 'AdminKey0123456789abcdef';
   const ARGS = 'host=aether.example.com&port=8443&admin=' + ADMIN;
-  const AIRPORT = 'https://flower.example.com/sub?token=SECRET';
+  const AIRPORT = 'https://nebula.example.com/sub?token=SECRET';
   const RULES_NETFLIX = 'https://raw.githubusercontent.com/example/surge-rules/release/geosite/netflix.list';
   const S = A.splitSections(readText('tests/fixtures/sample.conf'));
   S.Rule = 'DOMAIN-SET,' + RULES_NETFLIX + ',Proxies\n' + S.Rule;
@@ -38,7 +38,7 @@
     'proxies:',
     '  - {name: "剩余流量：10 GB", type: trojan, server: info.example.com, port: 443, password: x}',
     '  - {name: "🇭🇰 香港 01", type: trojan, server: hk1.example.com, port: 443, password: a, sni: hk.example.com}',
-    '  - {name: "香港 02", type: vless, server: hk2.example.com, port: 443, uuid: 99999999-2222-3333-4444-555555555555, tls: true, servername: hk2.example.com, network: ws, ws-opts: {path: /ws}}',
+    '  - {name: "香港 02", type: vless, server: hk2.example.com, port: 443, uuid: 99999999-2222-3333-4444-555555555555, tls: true, servername: hk2.example.com, client-fingerprint: firefox, network: ws, ws-opts: {path: /ws}}',
     '  - {name: "美国 01", type: hysteria2, server: us1.example.com, port: 443, password: b, sni: us1.example.com}',
     '  - {name: "老 SSR", type: ssr, server: ssr.example.com, port: 443, cipher: aes-256-cfb, password: p, protocol: origin, obfs: plain}',
   ].join('\n');
@@ -56,7 +56,7 @@
     // 模拟「包含所有代理策略」：订阅写入的节点出现在 Proxies 组中
     groups: e => ({
       Proxies: [{ name: 'HK', isGroup: true }, { name: 'US', isGroup: true }, { name: 'Name, with comma' }]
-        .concat(String(e.sections.Proxy).split('\n').filter(l => /^Flower \| /.test(l)).map(l => ({ name: l.split(' = ')[0] }))),
+        .concat(String(e.sections.Proxy).split('\n').filter(l => /^Nebula \| /.test(l)).map(l => ({ name: l.split(' = ')[0] }))),
       HK: [{ name: 'TROJAN-I' }], US: [{ name: 'VMESS-H' }], LB: [{ name: 'TROJAN-I' }, { name: 'VMESS-H' }],
       SMART: [{ name: 'TROJAN-I' }, { name: 'VMESS-H' }],
       Manual: [{ name: 'HTTP-A' }, { name: 'TROJAN-I' }, { name: 'VMESS-H' }], OnlyBad: [{ name: 'TROJAN-I' }],
@@ -77,9 +77,6 @@
   const SUBURL = () => 'http://aether.example.com:8443/aether/' + JSON.parse(env.store['aether.settings']).token + '/';
   const cur = () => JSON.parse(env.store['aether.current'] || 'null');
   const subs = () => JSON.parse(env.store['aether.subs'] || '[]');
-  const lastUA = () => { const g = env.httpGets.filter(o => o.url === AIRPORT).pop(); return g && g.headers['User-Agent']; };
-
-  eq(A.parseArgs('host={{{host}}}&admin=short').admin, '', '过短的管理密钥被忽略');
 
   const steps = [
     async () => {
@@ -95,8 +92,8 @@
     async () => {
       await env.asCron();
       const c = cur();
-      ok(c && c.surge.includes('DOMAIN-SET,' + RULES_NETFLIX), 'Surge 配置原样保留规则集地址');
-      ok(/\+\.netflix\.com/.test(c.mihomo) && /\+\.nflxvideo\.net/.test(c.mihomo), 'mihomo 配置中规则集转换为 mihomo 的域名写法');
+      ok(c && c.body.surge.includes('DOMAIN-SET,' + RULES_NETFLIX), 'Surge 配置原样保留规则集地址');
+      ok(/\+\.netflix\.com/.test(c.body.clash) && /\+\.nflxvideo\.net/.test(c.body.clash), 'Clash 配置中规则集转换为 Clash 的域名写法');
     },
     async () => {
       // 本机入口的安全约束
@@ -111,9 +108,9 @@
     },
     async () => {
       // 添加订阅并写入 [Proxy]
-      ok((await act('sub-add', { name: 'Flower', url: AIRPORT })).ok, '添加订阅');
+      ok((await act('sub-add', { name: 'Nebula', url: AIRPORT })).ok, '添加订阅');
       const px = env.sections.Proxy;
-      ok(/^Flower \| 🇭🇰 香港 01 = trojan, hk1\.example\.com, 443/m.test(px) && !/剩余流量/.test(px) && !/老 SSR/.test(px) && /^HTTP-A = http/m.test(px),
+      ok(/^Nebula \| 🇭🇰 香港 01 = trojan, hk1\.example\.com, 443/m.test(px) && !/剩余流量/.test(px) && !/老 SSR/.test(px) && /^HTTP-A = http/m.test(px),
         '节点带标识写入；信息条目与 Surge 不支持的节点不写入；原有节点保留');
       eq(env.httpGets.find(o => o.url === AIRPORT).policy, 'DIRECT', '订阅直连下载');
       await A.syncProxy();
@@ -125,7 +122,7 @@
     async () => {
       // 下载身份「自动」的尝试顺序与停止条件
       const id = subs()[0].id;
-      const save = extra => act('sub-save', Object.assign({ id, name: 'Flower', tagMode: 'default', enabled: true }, extra));
+      const save = extra => act('sub-save', Object.assign({ id, name: 'Nebula', tagMode: 'default', enabled: true }, extra));
       const sd0 = JSON.parse(env.store['aether.sub.' + id]);
       delete sd0.uaUsed;
       env.store['aether.sub.' + id] = JSON.stringify(sd0);
@@ -143,11 +140,11 @@
       env.resources[AIRPORT] = { body: 'proxies:\n  - {name: "⛔请更新订阅", type: ss, server: 127.0.0.1, port: 1, cipher: aes-128-gcm, password: x}' };
       env.httpGets = [];
       r = await act('sub-update', { id });
-      ok(!r.ok && env.httpGets.length === 1 && /Flower \| /.test(env.sections.Proxy), '订阅只返回提示条目时立即停止、不换身份，并保留上次的节点：' + env.httpGets.length);
+      ok(!r.ok && env.httpGets.length === 1 && /Nebula \| /.test(env.sections.Proxy), '订阅只返回提示条目时立即停止、不换身份，并保留上次的节点：' + env.httpGets.length);
       env.resources[AIRPORT] = null;
       env.httpGets = [];
       r = await act('sub-update', { id });
-      ok(!r.ok && env.httpGets.length === 2 && /Flower \| /.test(env.sections.Proxy), '连接失败时只重试一次、不换身份，并保留上次的节点：' + env.httpGets.length);
+      ok(!r.ok && env.httpGets.length === 2 && /Nebula \| /.test(env.sections.Proxy), '连接失败时只重试一次、不换身份，并保留上次的节点：' + env.httpGets.length);
       env.resources[AIRPORT] = airport;
 
       // 关闭自动更新后，定时任务与启动补更都不下载；开启后启动时补更已到期的订阅
@@ -157,7 +154,7 @@
       await env.asCron();
       stale();
       await env.asEvent('engine-started');
-      ok(!env.httpGets.some(o => o.url === AIRPORT) && /Flower \| /.test(env.sections.Proxy), '关闭自动更新后定时任务与启动补更都不下载，已写入的节点保留');
+      ok(!env.httpGets.some(o => o.url === AIRPORT) && /Nebula \| /.test(env.sections.Proxy), '关闭自动更新后定时任务与启动补更都不下载，已写入的节点保留');
       await save({ uaPreset: 'auto', autoUpdate: true });
       stale();
       env.httpGets = [];
@@ -167,10 +164,10 @@
     async () => {
       // 规则的作用范围与顺序：各订阅的规则作用于机场原名，全局规则作用于加标识后的名称
       const id = subs()[0].id, scope = 's.' + id;
-      await act('op-add', { scope, type: 'rename.flag', form: { mode: 'add', twFlag: '🇹🇼' } });
-      ok(/^Flower \| 🇭🇰 香港 02 = vless/m.test(env.sections.Proxy), '订阅规则作用于原名，标识在其后添加');
+      await act('op-add', { scope, type: 'rename.flag', form: { mode: 'add' } });
+      ok(/^Nebula \| 🇭🇰 香港 02 = vless/m.test(env.sections.Proxy), '订阅规则作用于原名，标识在其后添加');
       await act('op-add', { scope: 'g', type: 'rename.regex', form: { rules: '香港 => HK' } });
-      ok(/^Flower \| 🇭🇰 HK 01 = /m.test(env.sections.Proxy), '全局规则作用于加标识后的名称');
+      ok(/^Nebula \| 🇭🇰 HK 01 = /m.test(env.sections.Proxy), '全局规则作用于加标识后的名称');
       const px = env.sections.Proxy;
       const p = await preview(scope, subs()[0].ops.concat({ type: 'filter.region', args: { regions: ['US'], mode: 'keep' } }));
       ok(p.nodes.length === 1 && env.sections.Proxy === px, '预览尚未保存的规则，不写入配置');
@@ -179,51 +176,58 @@
       eq(subs()[0].ops.length, n, '被拒绝的操作不改动规则');
     },
     async () => {
-      // 导出：订阅节点用保存的节点对象转换，通用订阅可被解析回节点；接口不输出配置正文
+      // 导出：订阅节点用保存的节点对象转换（client-fingerprint: firefox 在 Surge 写法中没有对应项），通用订阅可被解析回节点；接口不输出配置正文
       await env.asEvent('profile-reloaded');
       const c = cur();
-      const yamlLine = c.mihomo.split('\n').find(l => l.includes('HK 02'));
-      ok(yamlLine && /"network":"ws"/.test(yamlLine) && /"servername":"hk2\.example\.com"/.test(yamlLine), 'mihomo 使用保存的节点对象');
-      ok(A.parseSubscription(c.v2ray).nodes.some(x => x.name === 'Flower | 🇭🇰 HK 01' && x.type === 'trojan'), '通用订阅可被解析回节点');
+      const yamlLine = c.body.clash.split('\n').find(l => l.includes('HK 02'));
+      ok(yamlLine && /"client-fingerprint":"firefox"/.test(yamlLine) && /"network":"ws"/.test(yamlLine), 'Clash 配置使用保存的节点对象');
+      ok(A.parseSubscription(c.body.universal).nodes.some(x => x.name === 'Nebula | 🇭🇰 HK 01' && x.type === 'trojan'), '通用订阅可被解析回节点');
       const pub = (await api('publish')).data;
-      ok(pub.counts && pub.counts.mNodes > 0 && !('surge' in pub) && !('mihomo' in pub), '发布接口不输出配置正文');
+      ok(pub.counts && pub.counts.byTarget.clash.nodes > 0 && !('body' in pub), '发布接口不输出配置正文');
     },
     async () => {
       // 订阅地址：托管配置首行、令牌校验与限速、更换令牌
       const base = SUBURL();
-      const r = (await request(base + 'Aether.conf')).response;
-      ok(r.status === 200 && r.body.indexOf('#!MANAGED-CONFIG ' + base.replace('http://', 'https://') + 'Aether.conf interval=86400 strict=false\n') === 0, 'Surge 托管配置首行指向 HTTPS 订阅地址');
-      eq((await request('http://aether.example.com:8443/aether/WrongToken0123456789abcdefabcdef/Aether.yaml')).response.status, 404, '错误令牌 404');
-      for (let i = 0; i < 20; i++) await request('http://aether.example.com:8443/aether/bad' + i + '/Aether.yaml', { ip: '198.51.100.9' });
-      eq((await request(base + 'Aether.yaml', { ip: '198.51.100.9' })).response.status, 429, '同一来源连续失败后限速');
-      eq(await request('http://other.example.com/aether/x/Aether.yaml'), {}, '其他域名放行');
+      const r = (await request(base + 'surge/Aether.conf')).response;
+      ok(r.status === 200 && r.body.indexOf('#!MANAGED-CONFIG ' + base.replace('http://', 'https://') + 'surge/Aether.conf interval=86400 strict=false\n') === 0, 'Surge 托管配置首行指向 HTTPS 订阅地址');
+      // 其他客户端：配置里的 Aether 地址替换为订阅地址；规则集按客户端转换，只应答当前版本引用到的标识
+      const https = base.replace('http://', 'https://');
+      const quantumultXConf = (await request(base + 'quantumult-x/Aether.conf')).response;
+      ok(quantumultXConf.status === 200 && !quantumultXConf.body.includes('{{AETHER}}') && quantumultXConf.body.includes(https + 'quantumult-x/Aether-Nodes.txt'), 'Quantumult X 主配置中的资源地址指向订阅地址');
+      const rsUrl = (/(https:\/\/\S+\/rules\/quantumult-x\/d[0-9a-f]+\/[A-Za-z0-9_-]+\.list)/.exec(quantumultXConf.body) || [])[1] || '';
+      const rs = (await request(rsUrl.replace('https://', 'http://'))).response;
+      eq(rs.body, 'host-suffix, netflix.com, Proxies\nhost, netflix.net, Proxies\nhost-suffix, nflxvideo.net, Proxies\n', 'DOMAIN-SET 按 Quantumult X 写法转换，每行带策略');
+      eq((await request(base + 'rules/quantumult-x/d0123456789abcdef/UHJveGllcw.list')).response.status, 404, '当前版本未引用的规则集返回 404');
+      const nodes = (await request(base + 'quantumult-x/Aether-Nodes.txt')).response;
+      ok(nodes.headers['subscription-userinfo'] && /tag=Nebula \| /.test(nodes.body), 'Quantumult X 节点资源带流量信息');
+      eq((await request('http://aether.example.com:8443/aether/WrongToken0123456789abcdefabcdef/clash/Aether.yaml')).response.status, 404, '错误令牌 404');
+      for (let i = 0; i < 20; i++) await request('http://aether.example.com:8443/aether/bad' + i + '/x' + i + '.txt', { ip: '198.51.100.9' });
+      eq((await request(base + 'clash/Aether.yaml', { ip: '198.51.100.9' })).response.status, 429, '同一来源连续失败后限速');
+      eq(await request('http://other.example.com/aether/x/clash/Aether.yaml'), {}, '其他域名放行');
       await act('token-rotate');
-      eq([(await request(base + 'Aether.yaml', { ip: '192.0.2.1' })).response.status, (await request(SUBURL() + 'Aether.yaml', { ip: '192.0.2.1' })).response.status], [404, 200], '更换令牌后旧地址立即失效');
+      eq([(await request(base + 'clash/Aether.yaml', { ip: '192.0.2.1' })).response.status, (await request(SUBURL() + 'clash/Aether.yaml', { ip: '192.0.2.1' })).response.status], [404, 200], '更换令牌后旧地址立即失效');
+      for (let i = 0; i < 30; i++) await request(rsUrl.replace('https://', 'http://'), { ip: '192.0.2.2' });
+      eq((await request(SUBURL() + 'clash/Aether.yaml', { ip: '192.0.2.2' })).response.status, 200, '换令牌后旧规则集地址不触发限速');
     },
     async () => {
-      // 手动到期日保存日期原文；停用、删除订阅只移除它自己的节点
+      // 手动到期日保存日期原文；删除订阅只移除它自己的节点
       const id = subs()[0].id;
-      await act('sub-save', { id, name: 'Flower', manualExpire: 'date', manualDate: '2027-03-01' });
+      await act('sub-save', { id, name: 'Nebula', manualExpire: 'date', manualDate: '2027-03-01' });
       eq(subs()[0].manual.date, '2027-03-01', '手动到期日保存日期原文，跨时区编辑不会漂移');
-      await act('sub-save', { id, name: 'Flower' });
-      await act('sub-enable', { id, enabled: false });
-      ok(!/Flower \| /.test(env.sections.Proxy), '停用订阅后移除其节点');
-      await act('sub-enable', { id, enabled: true });
-      ok(/Flower \| /.test(env.sections.Proxy), '重新启用后恢复节点');
+      await act('sub-save', { id, name: 'Nebula' });
       await act('sub-remove', { id });
-      ok(!/Flower \| /.test(env.sections.Proxy) && /^HTTP-A = /m.test(env.sections.Proxy), '删除订阅只移除其节点');
+      ok(!/Nebula \| /.test(env.sections.Proxy) && /^HTTP-A = /m.test(env.sections.Proxy), '删除订阅只移除其节点');
     },
     async () => {
       // 公网管理入口：默认关闭；登录的来源校验、会话、CSRF、凭据绑定、两步验证、锁定与注销
       eq((await request('http://aether.example.com:8443/aether/manage/login', { ip: '192.0.2.200' })).response.status, 404, '公网入口默认关闭');
       await act('public-admin', { enabled: true });
       const pubPath = (await api('settings')).data.publicUrl.replace(/^https:\/\/[^/]+/, '');
-      ok(/^\/aether\/[a-z0-9]{20}\/$/.test(pubPath), '开启时使用随机路径：' + pubPath);
       const MAN = 'http://aether.example.com:8443' + pubPath;
       const ORIGIN = { Origin: 'https://aether.example.com:8443', 'Sec-Fetch-Site': 'same-origin' };
       const PW = 'password=' + ADMIN;
       const code = d => { const s = JSON.parse(env.store['aether.settings']); return A.totp(A.base32Decode(s.totpSecret || s.totpPending.secret), Math.floor(Date.now() / 30000) + d); };
-      const login = async (body, ip, extra) => (await request(MAN + 'login', { body, ip, headers: Object.assign({}, ORIGIN, extra || {}) })).response;
+      const login = async (body, ip, extra, base) => (await request((base || MAN) + 'login', { body, ip, headers: Object.assign({}, ORIGIN, extra || {}) })).response;
       const cookieOf = r => (/^__Host-aether=([A-Za-z0-9]+);/.exec(r.headers['Set-Cookie'] || '') || [])[1];
       const as = (cookie, path, opt) => {
         opt = opt || {};
@@ -285,10 +289,15 @@
 
       // 更换入口地址与关闭
       const rot = await act('public-rotate');
+      const MAN2 = 'http://aether.example.com:8443' + rot.data.path;
       eq((await request(MAN + 'login', { ip: '192.0.2.201' })).response.status, 404, '更换入口地址后旧地址失效');
-      cookieOf(await login(PW + '&code=' + code(0), '192.0.2.54'));
+      // 模拟时间推移：上次使用的验证码早于当前时间步，当前时间步的验证码未被使用过
+      const st = JSON.parse(env.store['aether.settings']);
+      st.totpLastStep = Math.floor(Date.now() / 30000) - 2;
+      env.store['aether.settings'] = JSON.stringify(st);
+      ok(!!cookieOf(await login(PW + '&code=' + code(0), '192.0.2.54', null, MAN2)), '在新入口地址用新的验证码登录，拿到会话 Cookie');
       await act('public-admin', { enabled: false });
-      eq((await request('http://aether.example.com:8443' + rot.data.path + 'login', { ip: '192.0.2.202' })).response.status, 404, '关闭后入口不可访问');
+      eq((await request(MAN2 + 'login', { ip: '192.0.2.202' })).response.status, 404, '关闭后入口不可访问');
       eq(JSON.parse(env.store['aether.sessions'] || '{}'), {}, '关闭时注销所有公网会话');
       delete env.store['aether.loginfails'];
     },

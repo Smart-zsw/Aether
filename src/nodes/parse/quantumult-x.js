@@ -4,14 +4,14 @@
 import { splitTop, unq } from '../../util/text.js';
 import { toBool } from '../model.js';
 
-const QX_TYPES = new Set(['shadowsocks', 'vmess', 'vless', 'trojan', 'http', 'socks5', 'hysteria2', 'anytls']);
+const QUANTUMULT_X_TYPES = new Set(['shadowsocks', 'vmess', 'vless', 'trojan', 'http', 'socks5', 'hysteria2', 'anytls']);
 
-export function isQxLine(line) {
+export function isQuantumultXLine(line) {
   const m = /^\s*([a-z0-9]+)\s*=\s*([^,]+?):(\d+)\s*(,|$)/i.exec(line);
-  return !!m && QX_TYPES.has(m[1].toLowerCase()) && /tag\s*=/.test(line);
+  return !!m && QUANTUMULT_X_TYPES.has(m[1].toLowerCase()) && /tag\s*=/.test(line);
 }
 
-export function parseQxLine(line) {
+export function parseQuantumultXLine(line) {
   const parts = splitTop(line);
   const first = /^\s*([a-z0-9]+)\s*=\s*(.+):(\d+)\s*$/i.exec(parts[0]);
   if (!first) throw new Error('无法解析的 Quantumult X 节点行');

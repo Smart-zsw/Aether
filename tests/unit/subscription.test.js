@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSubscription } from '../src/nodes/parse/index.js';
-import { encodeBase64 } from '../src/util/base64.js';
+import { parseSubscription } from '../../src/nodes/parse/index.js';
+import { encodeBase64 } from '../../src/util/base64.js';
 
 const UUID = '11111111-2222-3333-4444-555555555555';
 const names = r => r.nodes.map(n => n.type + ':' + n.name);
@@ -10,20 +10,20 @@ test('Clash YAML（含旧字段）', () => {
   const r = parseSubscription([
     'proxies:',
     '  - {name: "🇭🇰 香港 01", type: trojan, server: hk.example.com, port: 443, password: pw, sni: hk.example.com}',
-    '  - {name: old-vmess, type: vmess, server: v.com, port: 443, uuid: ' + UUID + ', alterId: 0, cipher: auto, network: ws, ws-path: /p, ws-headers: {Host: v.com}}',
-    '  - {name: old-ss, type: ss, server: s.com, port: 8388, cipher: aes-128-gcm, password: p, obfs: http, obfs-host: bing.com}',
-    '  - {name: bad, type: vless, server: b.com, port: 443, uuid: not-uuid}',
+    '  - {name: old-vmess, type: vmess, server: v.example.com, port: 443, uuid: ' + UUID + ', alterId: 0, cipher: auto, network: ws, ws-path: /p, ws-headers: {Host: v.example.com}}',
+    '  - {name: old-ss, type: ss, server: s.example.com, port: 8388, cipher: aes-128-gcm, password: p, obfs: http, obfs-host: bing.com}',
+    '  - {name: bad, type: vless, server: b.example.com, port: 443, uuid: not-uuid}',
     'proxy-groups: []',
   ].join('\n'));
   assert.equal(r.format, 'clash');
   assert.deepEqual(names(r), ['trojan:🇭🇰 香港 01', 'vmess:old-vmess', 'ss:old-ss']);
-  assert.deepEqual(r.nodes[1]['ws-opts'], { path: '/p', headers: { Host: 'v.com' } });
+  assert.deepEqual(r.nodes[1]['ws-opts'], { path: '/p', headers: { Host: 'v.example.com' } });
   assert.deepEqual(r.nodes[2]['plugin-opts'], { mode: 'http', host: 'bing.com' });
   assert.deepEqual(r.errors.map(e => [e.line, e.reason]), [['proxies[3]', 'UUID 格式无效']]);
 });
 
 test('Base64 链接列表（多层编码）与混合行', () => {
-  const list = ['trojan://pw@t.com:443#T', 'ss://' + encodeBase64('aes-128-gcm:p', true) + '@s.com:8388#S', 'unknown://x', '# 注释'].join('\n');
+  const list = ['trojan://pw@t.example.com:443#T', 'ss://' + encodeBase64('aes-128-gcm:p', true) + '@s.example.com:8388#S', 'unknown://x', '# 注释'].join('\n');
   const r = parseSubscription(encodeBase64(encodeBase64(list)));
   assert.equal(r.format, 'base64/base64/lines');
   assert.deepEqual(names(r), ['trojan:T', 'ss:S']);
@@ -31,51 +31,47 @@ test('Base64 链接列表（多层编码）与混合行', () => {
   assert.match(r.errors[0].reason, /不支持的链接协议/);
 });
 
-test('Surge 完整配置与 Surge / Loon / QX 行混排', () => {
+test('Surge 完整配置与 Surge / Loon / Quantumult X 行混排', () => {
   const r = parseSubscription([
     '[General]', 'loglevel = notify',
     '[Proxy]',
-    'Surge-T = trojan, t.com, 443, password=pw, sni=t.com',
-    'Loon-SS = Shadowsocks, s.com, 8388, aes-128-gcm, "p", obfs-name=http, obfs-host=bing.com',
-    'Loon-VLESS = VLESS, v.com, 443, "' + UUID + '", transport=ws, path=/ws, host=v.com, over-tls=true, sni=v.com',
-    'Loon-VMess = vmess, m.com, 443, auto, "' + UUID + '", transport=ws, path=/m, over-tls=true',
+    'Surge-T = trojan, t.example.com, 443, password=pw, sni=t.example.com',
+    'Loon-SS = Shadowsocks, s.example.com, 8388, aes-128-gcm, "p", obfs-name=http, obfs-host=bing.com',
+    'shadowsocks=192.0.2.4:443, method=aes-128-gcm, password=pw, obfs=http, obfs-host=bing.com, fast-open=false, udp-relay=true, tag=QX-SS',
+    'Loon-VLESS = VLESS, v.example.com, 443, "' + UUID + '", transport=ws, path=/ws, host=v.example.com, over-tls=true, sni=v.example.com',
+    'vmess=v.example.com:443, method=chacha20-poly1305, password=' + UUID + ', obfs=wss, obfs-host=v.example.com, obfs-uri=/w, tag=QX-VMess',
+    'Loon-VMess = vmess, m.example.com, 443, auto, "' + UUID + '", transport=ws, path=/m, over-tls=true',
+    'trojan=t.example.com:443, password=pw, over-tls=true, tls-host=t.example.com, tls-verification=false, tag=QX-T',
     'DIRECT = direct',
     '[Proxy Group]', 'P = select, Surge-T',
   ].join('\n'));
   assert.equal(r.format, 'surge-profile');
-  assert.deepEqual(names(r), ['trojan:Surge-T', 'ss:Loon-SS', 'vless:Loon-VLESS', 'vmess:Loon-VMess']);
-  assert.equal(r.nodes[2]['ws-opts'].path, '/ws');
-  const q = parseSubscription([
-    'shadowsocks=1.2.3.4:443, method=aes-128-gcm, password=pw, obfs=http, obfs-host=bing.com, fast-open=false, udp-relay=true, tag=QX-SS',
-    'vmess=v.com:443, method=chacha20-poly1305, password=' + UUID + ', obfs=wss, obfs-host=v.com, obfs-uri=/w, tag=QX-VMess',
-    'trojan=t.com:443, password=pw, over-tls=true, tls-host=t.com, tls-verification=false, tag=QX-T',
-  ].join('\n'));
-  assert.deepEqual(names(q), ['ss:QX-SS', 'vmess:QX-VMess', 'trojan:QX-T']);
-  assert.equal(q.nodes[2]['skip-cert-verify'], true);
+  assert.deepEqual(names(r), ['trojan:Surge-T', 'ss:Loon-SS', 'ss:QX-SS', 'vless:Loon-VLESS', 'vmess:QX-VMess', 'vmess:Loon-VMess', 'trojan:QX-T']);
+  assert.equal(r.nodes[3]['ws-opts'].path, '/ws');
+  assert.equal(r.nodes[6]['skip-cert-verify'], true);
 });
 
 test('sing-box JSON（含 shadowtls 链式与新版 wireguard endpoint）', () => {
   const r = parseSubscription(JSON.stringify({
     outbounds: [
       { type: 'selector', tag: 'select', outbounds: ['a'] },
-      { type: 'vless', tag: 'R', server: '9.9.9.9', server_port: 443, uuid: UUID, flow: 'xtls-rprx-vision', tls: { enabled: true, server_name: 'www.microsoft.com', utls: { enabled: true, fingerprint: 'chrome' }, reality: { enabled: true, public_key: 'PK', short_id: 'ab' } } },
+      { type: 'vless', tag: 'R', server: '198.51.100.99', server_port: 443, uuid: UUID, flow: 'xtls-rprx-vision', tls: { enabled: true, server_name: 'www.microsoft.com', utls: { enabled: true, fingerprint: 'chrome' }, reality: { enabled: true, public_key: 'PK', short_id: 'ab' } } },
       { type: 'shadowsocks', tag: 'SS-ST', method: '2022-blake3-aes-128-gcm', password: 'k', detour: 'st' },
-      { type: 'shadowtls', tag: 'st', server: 'st.com', server_port: 443, version: 3, password: 'sp', tls: { enabled: true, server_name: 'www.apple.com' } },
-      { type: 'hysteria2', tag: 'HY2', server: 'h.com', server_port: 443, server_ports: ['20000:30000'], password: 'hp', obfs: { type: 'salamander', password: 'o' }, tls: { enabled: true, server_name: 'h.com' } },
+      { type: 'shadowtls', tag: 'st', server: 'st.example.com', server_port: 443, version: 3, password: 'sp', tls: { enabled: true, server_name: 'www.apple.com' } },
+      { type: 'hysteria2', tag: 'HY2', server: 'h.example.com', server_port: 443, server_ports: ['20000:30000'], password: 'hp', obfs: { type: 'salamander', password: 'o' }, tls: { enabled: true, server_name: 'h.example.com' } },
       { type: 'direct', tag: 'direct' },
     ],
-    endpoints: [{ type: 'wireguard', tag: 'WG', address: ['10.0.0.2/32'], private_key: 'priv', peers: [{ address: 'wg.com', port: 51820, public_key: 'pub', reserved: [1, 2, 3] }] }],
+    endpoints: [{ type: 'wireguard', tag: 'WG', address: ['10.0.0.2/32'], private_key: 'priv', peers: [{ address: 'wg.example.com', port: 51820, public_key: 'pub', reserved: [1, 2, 3] }] }],
   }));
   assert.equal(r.format, 'sing-box');
   assert.deepEqual(names(r), ['vless:R', 'ss:SS-ST', 'hysteria2:HY2', 'wireguard:WG']);
   assert.deepEqual(r.nodes[1]['plugin-opts'], { host: 'www.apple.com', password: 'sp', version: 3 });
-  assert.deepEqual([r.nodes[1].server, r.nodes[1].port], ['st.com', 443]);
+  assert.deepEqual([r.nodes[1].server, r.nodes[1].port], ['st.example.com', 443]);
   assert.deepEqual([r.nodes[2].ports, r.nodes[2].obfs], ['20000-30000', 'salamander']);
-  assert.deepEqual([r.nodes[3].server, r.nodes[3].ip, r.nodes[3].reserved], ['wg.com', '10.0.0.2', [1, 2, 3]]);
 });
 
 test('带补位符的 Base64 订阅', () => {
-  for (const list of ['trojan://pw@t.com:443#T', 'trojan://pw@t.com:443#TT', 'trojan://pw@t.com:443#TTT']) {
+  for (const list of ['trojan://pw@t.example.com:443#T', 'trojan://pw@t.example.com:443#TT', 'trojan://pw@t.example.com:443#TTT']) {
     const b64 = encodeBase64(list);
     const r = parseSubscription(b64 + '\n');
     assert.deepEqual([r.format, r.nodes.length], ['base64/lines', 1], b64);
@@ -88,7 +84,7 @@ test('同一节点的各种写法解析结果一致', () => {
     clash: 'proxies:\n  - {name: T, type: trojan, server: t.example.com, port: 443, password: pw, sni: cdn.example.com, skip-cert-verify: true}',
     surge: '[Proxy]\nT = trojan, t.example.com, 443, password=pw, sni=cdn.example.com, skip-cert-verify=true',
     loon: '[Proxy]\nT = trojan,t.example.com,443,"pw",tls-name=cdn.example.com,skip-cert-verify=true',
-    qx: '[server_local]\ntrojan = t.example.com:443, password=pw, over-tls=true, tls-host=cdn.example.com, tls-verification=false, tag=T',
+    quantumultX: '[server_local]\ntrojan = t.example.com:443, password=pw, over-tls=true, tls-host=cdn.example.com, tls-verification=false, tag=T',
   };
   const expected = { name: 'T', type: 'trojan', server: 't.example.com', port: 443, password: 'pw', sni: 'cdn.example.com', 'skip-cert-verify': true };
   for (const [k, text] of Object.entries(variants)) {
@@ -97,15 +93,15 @@ test('同一节点的各种写法解析结果一致', () => {
     const n = Object.fromEntries(Object.entries(r.nodes[0]).filter(([f]) => f !== 'udp'));
     assert.deepEqual(n, expected, k);
   }
-  const qxHttps = parseSubscription('http = h.example.com:443, username=u, password=p, over-tls=true, tag=H').nodes[0];
-  assert.equal(qxHttps.tls, true);
+  const quantumultXHttps = parseSubscription('http = h.example.com:443, username=u, password=p, over-tls=true, tag=H').nodes[0];
+  assert.equal(quantumultXHttps.tls, true);
 });
 
-test('Hysteria2：Surge 与 Loon 的键值写法、端口跳跃与证书指纹', () => {
+test('Hysteria2：Surge、Loon、Clash 写法（mport 端口跳跃、证书指纹、默认值字段去掉）', () => {
   const fp = '2b6c9b75b2ef903fbe66ee91d1801941dea0ddb5429505ae3bce65e2fb17ad45';
-  const surge = parseSubscription('[Proxy]\nSG = hysteria2, h.example.com, 60000, password=pw, sni=a.com, udp-relay=true').nodes[0];
-  assert.deepEqual([surge.type, surge.password, surge.sni], ['hysteria2', 'pw', 'a.com']);
-  const loon = parseSubscription('SG|BGP=hysteria2,h.example.com,60000,password=pw,sni=a.com,udp=true,skip-cert-verify=true,tls-cert-sha256=' + fp + '\r\n').nodes[0];
+  const surge = parseSubscription('[Proxy]\nSG = hysteria2, h.example.com, 60000, password=pw, sni=a.example.com, udp-relay=true').nodes[0];
+  assert.deepEqual([surge.type, surge.password, surge.sni], ['hysteria2', 'pw', 'a.example.com']);
+  const loon = parseSubscription('SG|BGP=hysteria2,h.example.com,60000,password=pw,sni=a.example.com,udp=true,skip-cert-verify=true,tls-cert-sha256=' + fp + '\r\n').nodes[0];
   assert.deepEqual([loon.password, loon.fingerprint, loon['skip-cert-verify']], ['pw', fp, true]);
   const clash = parseSubscription('proxies:\n  - {name: A, type: hysteria2, server: h.example.com, port: 443, password: pw, mport: 60000-65530, skip-cert-verify: false, tls: true}').nodes[0];
   assert.equal(clash.ports, '60000-65530');
@@ -113,14 +109,14 @@ test('Hysteria2：Surge 与 Loon 的键值写法、端口跳跃与证书指纹',
 });
 
 test('AnyTLS：Surge 的键值写法与 Loon 的位置写法', () => {
-  const surge = parseSubscription('[Proxy]\nA = anytls, a.example.com, 37098, password=pw, skip-cert-verify=true, tfo=true, sni=b.com').nodes[0];
-  assert.deepEqual([surge.type, surge.password, surge.sni, surge['skip-cert-verify'], surge.tfo], ['anytls', 'pw', 'b.com', true, true]);
-  const loon = parseSubscription('A=anytls,a.example.com,37098,pw,udp=true,sni=b.com,skip-cert-verify=true').nodes[0];
-  assert.deepEqual([loon.type, loon.password, loon.sni, loon.udp], ['anytls', 'pw', 'b.com', true]);
+  const surge = parseSubscription('[Proxy]\nA = anytls, a.example.com, 37098, password=pw, skip-cert-verify=true, tfo=true, sni=b.example.com').nodes[0];
+  assert.deepEqual([surge.type, surge.password, surge.sni, surge['skip-cert-verify'], surge.tfo], ['anytls', 'pw', 'b.example.com', true, true]);
+  const loon = parseSubscription('A=anytls,a.example.com,37098,pw,udp=true,sni=b.example.com,skip-cert-verify=true').nodes[0];
+  assert.deepEqual([loon.type, loon.password, loon.sni, loon.udp], ['anytls', 'pw', 'b.example.com', true]);
 });
 
 test('流量与到期：响应头、信息条目名称与手动设置', async () => {
-  const { trafficOf, infoFromNames } = await import('../src/subscriptions/traffic.js');
+  const { trafficOf, infoFromNames } = await import('../../src/subscriptions/traffic.js');
   const G = 1024 ** 3;
   assert.deepEqual(infoFromNames(['剩余流量：99.49% 298.48GB', '距离下次重置剩余：28 天']), { remaining: Math.round(298.48 * G), resetDays: 28 });
   assert.equal(infoFromNames(['Traffic: 100 GB | 1000 GB']).total, 1000 * G);

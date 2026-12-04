@@ -80,11 +80,8 @@ export const RULE_DEFS = {
   },
   'rename.flag': {
     label: '旗帜', group: '重命名',
-    fields: [
-      { key: 'mode', label: '方式', kind: 'select', options: [['add', '按地区添加旗帜'], ['remove', '移除旗帜']] },
-      { key: 'twFlag', label: '台湾节点使用的旗帜', kind: 'select', options: [['🇨🇳', '🇨🇳 中国国旗'], ['🇹🇼', '🇹🇼（地区设为中国大陆的苹果设备上显示为空白方框）']] },
-    ],
-    toArgs: f => ({ mode: f.mode === 'remove' ? 'remove' : 'add', twFlag: f.twFlag === '🇹🇼' ? '🇹🇼' : '🇨🇳' }),
+    fields: [{ key: 'mode', label: '方式', kind: 'select', options: [['add', '按地区添加旗帜'], ['remove', '移除旗帜']] }],
+    toArgs: f => ({ mode: f.mode === 'remove' ? 'remove' : 'add' }),
     summary: a => (a.mode === 'remove' ? '移除旗帜' : '添加旗帜'),
   },
   'rename.source': {
@@ -141,7 +138,7 @@ export const RULE_DEFS = {
   },
   'script': {
     label: '脚本', group: '其他',
-    hint: '以 (nodes, ctx) 为参数执行，须返回节点数组；节点字段与 mihomo 配置一致。ctx 提供 detectRegion、regionByCode、removeFlags 与 target。',
+    hint: '以 (nodes, ctx) 为参数执行，须返回节点数组；节点字段与 mihomo 配置一致。ctx 提供 detectRegion、regionByCode、removeFlags 与 platform（固定为 Surge）。',
     fields: [{ key: 'code', label: '脚本', kind: 'code' }],
     toArgs: f => { const code = String(f.code || ''); new Function('nodes', 'ctx', code); return { code }; },
     summary: a => String(a.code || '').split('\n')[0].slice(0, 60),

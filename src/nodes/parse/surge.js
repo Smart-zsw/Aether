@@ -2,12 +2,12 @@
  * Surge 节点写法 → 节点模型。
  * 只做字段对应，不套用任何客户端的限制；各客户端的支持情况由对应生成器判断。
  */
-import { parseProxyLine } from '../../surge/parse.js';
-import { bool, unq } from '../../util/text.js';
+import { ALIAS_TYPES, parseProxyLine } from '../../surge/parse.js';
+import { bool, hasOwn, unq } from '../../util/text.js';
+import { REASON } from '../../targets/reason.js';
 
 const IP_VERSION = { dual: 'dual', 'v4-only': 'ipv4', 'v6-only': 'ipv6', 'prefer-v4': 'ipv4-prefer', 'prefer-v6': 'ipv6-prefer' };
 const CLIENT_FP = { 'apple-26': 'ios', 'chromium-155': 'chrome' };
-const SECTION_TYPES = { wireguard: 'WireGuard 节点的参数在单独的 [WireGuard] 段中', ssh: 'SSH 节点的私钥保存在 Surge 密钥库中' };
 
 function splitList(v) { return String(v).split(',').map(x => x.trim()).filter(Boolean); }
 function headerPairs(v, sep) {
@@ -50,7 +50,8 @@ export function surgeProxyToNode(p) {
     if (bool(P['ws-http-upgrade'])) w['v2ray-http-upgrade'] = true;
     o['ws-opts'] = w;
   };
-  if (P['client-cert']) return { skip: '使用客户端证书（引用 Surge 密钥库），无法导出' };
+  if (hasOwn(ALIAS_TYPES, p.type)) return { builtin: ALIAS_TYPES[p.type] };
+  if (P['client-cert']) return { skip: REASON.clientCert };
   switch (p.type) {
     case 'http': case 'https':
       Object.assign(o, { type: 'http', server: p.server, port: p.port });
@@ -81,14 +82,14 @@ export function surgeProxyToNode(p) {
         o.plugin = 'obfs';
         o['plugin-opts'] = { mode: P['obfs'] };
         if (P['obfs-host']) o['plugin-opts'].host = P['obfs-host'];
-        if (P['obfs-uri']) approx.push('obfs-uri 无对应项');
+        if (P['obfs-uri']) approx.push(REASON.noEquivalent('obfs-uri'));
       }
       if (hasStls) {
         if (!P['shadow-tls-sni']) return { skip: 'Shadow TLS 缺少 shadow-tls-sni' };
         o.plugin = 'shadow-tls';
         o['plugin-opts'] = stlsOpts(P);
       }
-      if (P['udp-port']) approx.push('udp-port 无对应项');
+      if (P['udp-port']) approx.push(REASON.noEquivalent('udp-port'));
       break;
     }
     case 'snell': {
@@ -176,19 +177,20 @@ export function surgeProxyToNode(p) {
       if (P['reuse'] !== undefined && !bool(P['reuse'])) o['disable-reuse'] = true;
       break;
     case 'trust-tunnel':
-      if (P['headers'] || P['client-random-auth-key']) return { skip: 'Trust Tunnel 的 headers / client-random-auth-key 无法表示' };
+      if (P['headers'] || P['client-random-auth-key']) return { skip: 'TrustTunnel 的 headers / client-random-auth-key 无法表示' };
       Object.assign(o, { type: 'trusttunnel', server: p.server, port: p.port, username: P['username'] || '', password: P['password'] || '' });
       o.udp = false; tls();
       if (bool(P['h3'])) o.quic = true;
       break;
-    case 'direct':
-      return { builtin: 'DIRECT' };
-    case 'reject': case 'reject-drop': case 'reject-no-drop': case 'reject-tinygif':
-      return { builtin: p.type === 'reject-drop' ? 'REJECT-DROP' : 'REJECT' };
-    case 'wireguard': case 'ssh':
-      return { skip: SECTION_TYPES[p.type] };
+    case 'ssh':
+      if (P['private-key']) return { skip: REASON.sshKey };
+      Object.assign(o, { type: 'ssh', server: p.server, port: p.port, username: P['username'] || '', password: P['password'] || '' });
+      for (const k of ['server-fingerprint', 'idle-timeout']) if (P[k]) approx.push(REASON.noEquivalent(k));
+      break;
+    case 'wireguard':
+      return { skip: 'WireGuard 节点的参数在单独的 [WireGuard] 段中' };
     default:
-      return { skip: '不支持的节点类型 ' + p.type };
+      return { skip: REASON.unsupportedNode(p.type) };
   }
   if (P['tfo'] !== undefined) o.tfo = bool(P['tfo']);
   if (P['ip-version'] && IP_VERSION[P['ip-version']]) o['ip-version'] = IP_VERSION[P['ip-version']];

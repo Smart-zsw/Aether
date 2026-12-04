@@ -1,6 +1,6 @@
 import { act } from '../lib/api.js';
 import { useResource } from '../lib/hooks.js';
-import { ago } from '../lib/format.js';
+import { pullText } from '../lib/status.js';
 import { Button, Loading, Notice, PageHead, Section } from '../components/ui.jsx';
 import { CopyButton } from '../components/CopyButton.jsx';
 import { QrButton } from '../components/QrModal.jsx';
@@ -16,8 +16,8 @@ function Client({ t }) {
           <div class="client-name">{t.title}<span class="tag-type">{t.file}</span></div>
           <div class="client-desc" title={t.desc}>{t.desc}</div>
           <div class="url-box" title={t.url}>{t.url}</div>
-          <div class="client-pull" title={t.pull ? '最近一次被拉取：' + ago(t.pull.at) + '，来自 ' + (t.pull.ua || '未知客户端') : undefined}>
-            {t.pull ? <>最近一次被拉取：{ago(t.pull.at)}，来自 <span class="mono">{t.pull.ua || '未知客户端'}</span></> : '还没有客户端拉取过这个地址'}
+          <div class="client-pull" title={t.pull ? pullText(t) + '，来自 ' + (t.pull.ua || '未知客户端') : undefined}>
+            {t.pull ? <>{pullText(t)}，来自 <span class="mono">{t.pull.ua || '未知客户端'}</span></> : pullText(t)}
             {t.nodes != null && <>。当前包含 {t.nodes} 个节点</>}
           </div>
         </div>
@@ -25,7 +25,7 @@ function Client({ t }) {
       <div class="client-actions">
         <CopyButton variant="primary" text={t.url} label="复制链接" ariaLabel={'复制 ' + t.title + ' 订阅地址'} />
         <QrButton title={t.title} text={t.importLink || t.url} hint={t.importLink ? '用手机相机扫描，在 ' + t.title + ' 中打开并导入' : '在客户端中扫描导入'} />
-        {t.importLink && <a class="btn" href={t.importLink}>{t.importLabel}</a>}
+        {t.importLink && <a class="btn" href={t.importLink} title={t.importLabel} aria-label={t.importLabel}>一键导入</a>}
       </div>
     </article>
   );
@@ -35,7 +35,7 @@ export function Clients() {
   const res = useResource('clients');
   return (
     <>
-      <PageHead title="客户端订阅" sub="其他设备订阅这些地址，即可获得与本机 Surge 一致的节点、策略组和规则，每 24 小时自动更新" />
+      <PageHead title="客户端订阅" sub="其他设备订阅这些地址，即可获得与本机 Surge 一致的节点、策略组和规则（通用订阅只含节点）；更新方式因客户端而异" />
       <Loading res={res}>{d => (
         <>
           {!d.host ? <Notice kind="warn">尚未在模块参数中填写 host（订阅域名），订阅地址暂时无法生成。</Notice> : (

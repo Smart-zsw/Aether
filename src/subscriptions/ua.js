@@ -12,14 +12,14 @@ import { surgeUA } from '../runtime/env.js';
  * 「自动」最多尝试前 AUTO_LIMIT 种：部分机场会把短时间内来自多种客户端的请求视为共享链接而重置订阅。
  */
 export const UA_PRESETS = [
-  ['mihomo', 'Clash / mihomo', 'clash.meta'],
+  ['mihomo', 'Clash（mihomo 内核）', 'clash.meta'],
   ['shadowrocket', 'Shadowrocket', 'Shadowrocket/2070'],
   ['stash', 'Stash', 'Stash/3.1.1 Clash/1.11.0'],
   ['surge', 'Surge', null],
-  ['v2rayn', '通用订阅（v2rayN）', 'v2rayN/7.13.8'],
-  ['singbox', 'sing-box', 'sing-box/1.12.0'],
+  ['v2rayn', 'v2rayN', 'v2rayN/7.13.8'],
+  ['sing-box', 'sing-box', 'sing-box/1.12.0'],
   ['loon', 'Loon', 'Loon/3.2.9'],
-  ['quanx', 'Quantumult X', 'Quantumult%20X/1.5.5'],
+  ['quantumult-x', 'Quantumult X', 'Quantumult%20X/1.5.5'],
 ];
 export const AUTO_UA = 'auto';
 export const CUSTOM_UA = 'custom';

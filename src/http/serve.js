@@ -1,10 +1,15 @@
 /**
- * 订阅应答（/aether/<令牌>/<文件>），以及与管理页应答共用的工具：URL 解析、输出应答、请求来源与失败计数。
+ * 订阅域名上的两类应答：订阅文件 /aether/<令牌>/<客户端>/<文件>（路径见注册表的 file），与由 Aether 转换后提供的规则集
+ * /aether/<令牌>/rules/<格式>/<标识>[/<策略>].list；以及与管理页应答共用的工具：URL 解析、输出应答、请求来源与失败计数。
  * 按主机与路径分派请求在 main.js 中进行。
  */
-import { K, ADMIN_HOST, bumpStamp, ctEq, freshStamps, hdr, now, sread, swrite } from '../runtime/env.js';
+import { K, bumpStamp, ctEq, freshStamps, hdr, now, sread, swrite } from '../runtime/env.js';
 import { readSettings } from '../runtime/settings.js';
-import { TARGETS, targetByFile } from '../targets/registry.js';
+import { bodyOf, targetByFile } from '../targets/registry.js';
+import { AETHER, parseRulesetId } from '../targets/common.js';
+import { RULESET_FORMATS, convertRuleset } from '../targets/rules.js';
+import { LAN_RULESET } from '../surge/parse.js';
+import { decodeBase64 } from '../util/base64.js';
 import { hash } from '../util/text.js';
 
 export function parseUrl(u) {
@@ -67,34 +72,85 @@ export function recordFail(ip) {
   swrite(K.fails, f);
 }
 
-/** 订阅应答。regenerate 用于尚无可用版本时先生成一次。 */
+/** 规则集地址：rules/<格式>/<标识>[/<策略>].list，策略为 URL 安全的 Base64（Quantumult X 的规则每行都带策略）。 */
+const RULESET_PATH = new RegExp('^rules/(' + RULESET_FORMATS.join('|') + ')/([a-z0-9]+)(?:/([A-Za-z0-9_-]+))?\\.list$');
+
+/**
+ * 由 Aether 转换后提供的规则集：远程规则集读取采集时保存的缓存并按客户端转换；内联规则集、LAN 与规则段取自发布内容。
+ * 只应答当前发布版本中引用到的标识。返回 {status, body, etag} 或 null（不存在）。
+ */
+function rulesetBody(rs, m) {
+  const [, fmt, id, pol64] = m;
+  const ref = parseRulesetId(id);
+  if (!ref || !rs.allow.includes(id)) return null;
+  if (ref.kind === 'segment') {
+    const text = rs.segs[id];
+    return text == null ? null : { status: 200, body: text, etag: hash(id) };
+  }
+  let src;
+  if (ref.kind === 'lan') src = { text: LAN_RULESET, domainSet: false };
+  else if (ref.kind === 'inline') src = { text: rs.inline[id], domainSet: false };
+  else {
+    const c = sread(K.cache + ref.hash);
+    if (!c || c.text == null) return { status: 503, body: '规则集内容暂不可用', etag: '' };
+    src = { text: c.text, domainSet: ref.domainSet };
+  }
+  if (src.text == null) return null;
+  const policy = pol64 ? decodeBase64(pol64) : '';
+  if (fmt === 'quantumult-x' && !policy) return null;
+  const resolve = url => { const c = sread(K.cache + hash(url)); return c && c.text != null ? c.text : null; };
+  const conv = convertRuleset(fmt, src, { policy, resolve });
+  const body = conv.lines.join('\n') + '\n';
+  return { status: 200, body, etag: hash(body) };
+}
+
+/**
+ * 订阅应答。regenerate 用于尚未发布过时先生成一次。
+ * 令牌错误时只有路径不是订阅文件或规则集地址的请求计入失败次数：更换令牌后，已导入旧地址的客户端会集中请求大量旧规则集地址，
+ * 计入会让这些设备所在的来源被限速，连新地址也无法拉取。
+ */
 export async function serveSub(args, req, u, regenerate) {
   const h = req.headers || {};
   const method = String(req.method || 'GET').toUpperCase();
   const ip = clientIp(h);
   if (isBlocked(ip)) return respond(429, 'Too Many Requests', { 'Content-Type': 'text/plain', 'Retry-After': String(FAIL_WINDOW) });
-  const m = /^\/aether\/([^/]+)\/([^/]+)$/.exec(u.path);
+  const m = /^\/aether\/([^/]+)\/(.+)$/.exec(u.path);
   const settings = readSettings();
-  const target = m && targetByFile(m[2]);
-  if (!m || !target || !settings.token || !ctEq(m[1], settings.token)) { recordFail(ip); return respond(404, 'Not Found', { 'Content-Type': 'text/plain' }); }
+  const rm = m && RULESET_PATH.exec(m[2]);
+  const target = m && !rm && targetByFile(m[2]);
+  const known = !!(target || rm);
+  if (!known || !settings.token || !ctEq(m[1], settings.token)) {
+    if (!known) recordFail(ip);
+    return respond(404, 'Not Found', { 'Content-Type': 'text/plain' });
+  }
   if (method !== 'GET' && method !== 'HEAD') return respond(405, 'Method Not Allowed', { 'Content-Type': 'text/plain', Allow: 'GET, HEAD' });
+  const base = subBase(args, settings.token);
   let cur = sread(K.cur);
-  if (!cur) { await regenerate(args, 'first-request', {}); cur = sread(K.cur); }
+  if (rm) {
+    const r = cur && rulesetBody(cur.rs, rm);
+    if (!r) return respond(404, 'Not Found', { 'Content-Type': 'text/plain' });
+    const headers = { 'Content-Type': 'text/plain; charset=utf-8' };
+    if (r.status !== 200) return respond(r.status, r.body, Object.assign(headers, { 'Retry-After': '3600' }));
+    headers.ETag = '"' + r.etag + '"';
+    if (String(hdr(h, 'if-none-match') || '') === headers.ETag) return respond(304, '', headers);
+    return respond(200, method === 'HEAD' ? '' : r.body, headers);
+  }
+  if (!cur) { await regenerate(args, 'first-request'); cur = sread(K.cur); }
   if (!cur) return respond(503, '配置尚未生成，请稍后重试', { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
-  const body = target.body(cur, { url: subBase(args, settings.token) + target.file });
+  const body = bodyOf(target.id, cur, { url: base + target.file }).split(AETHER).join(base);
   // 正文完全由发布内容（cur.hash）、目标类型与订阅地址决定
-  const etag = '"' + hash(cur.hash + '|' + target.id + '|' + subBase(args, settings.token)) + '"';
+  const etag = '"' + hash(cur.hash + '|' + target.id + '|' + base) + '"';
+  const name = target.file.split('/').pop();
   const headers = Object.assign({
     'Content-Type': target.contentType,
-    'Content-Disposition': "attachment; filename*=UTF-8''" + target.file,
+    'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name),
     ETag: etag,
   }, target.headers || {});
   if (cur.userinfo) headers['subscription-userinfo'] = cur.userinfo;
   const pulls = sread(K.pulls) || {};
-  pulls[target.id] = { at: now(), ip, ua: String(hdr(h, 'user-agent') || '').slice(0, 120) };
+  pulls[target.aux || target.id] = { at: now(), ip, ua: String(hdr(h, 'user-agent') || '').slice(0, 120) };
   swrite(K.pulls, pulls);
   if (String(hdr(h, 'if-none-match') || '') === etag) return respond(304, '', headers);
   return respond(200, method === 'HEAD' ? '' : body, headers);
 }
 
-export { TARGETS, ADMIN_HOST };

@@ -1,5 +1,5 @@
 /**
- * 协议链接解析：ss、ssr、vmess、vless、trojan、hysteria、hysteria2/hy2、tuic、wireguard/wg、anytls、socks、http(s)。
+ * 节点链接解析：ss、ssr、vmess、vless、trojan、hysteria、hysteria2/hy2、tuic、wireguard/wg、anytls、socks、http(s)。
  * 每个解析器返回 mihomo 字段命名的节点对象（未规范化），无法识别时抛出 Error。
  */
 import { decodeBase64 } from '../../util/base64.js';
@@ -138,7 +138,7 @@ function parseVMess(s) {
   const raw = s.slice(8);
   const u = parseUri(s);
   if (u && u.userinfo && isUuid(u.user) && u.port) {
-    // 标准分享链接 vmess://uuid@host:port?...
+    // 标准节点链接 vmess://uuid@host:port?...
     const n = { name: nameOf(u, ''), type: 'vmess', server: u.host, port: u.port, uuid: u.user, alterId: num(u.params.alterid || u.params.aid) || 0, cipher: u.params.encryption || u.params.scy || 'auto', udp: true };
     if (['tls', 'reality'].includes(String(u.params.security).toLowerCase())) { n.tls = true; applyTls(n, u.params, { sniKey: 'servername' }); }
     applyTransport(n, u.params);
@@ -160,7 +160,7 @@ function parseVMess(s) {
     if (n.network === 'grpc') n['grpc-opts']['grpc-service-name'] = p.path || p.servicename || '';
     return n;
   }
-  // 小火箭旧格式：Base64(method:uuid@host:port)?remarks=...&obfs=websocket&tls=1
+  // Shadowrocket 旧格式：Base64(method:uuid@host:port)?remarks=...&obfs=websocket&tls=1
   const m = /^([^:]+):([^@]+)@(.+):(\d+)$/.exec(decoded.trim());
   if (!m) throw new Error('无法解析 vmess 链接');
   const params = parseUri('x://h' + (q >= 0 ? raw.slice(q) : '')).params;
@@ -303,7 +303,7 @@ const SCHEMES = {
   socks: parseSocksHttp, socks5: parseSocksHttp, socks5h: parseSocksHttp, 'socks5+tls': parseSocksHttp, http: parseSocksHttp, https: parseSocksHttp,
 };
 
-/** 解析一条协议链接；不是已知协议时返回 null，格式错误时抛出 Error。 */
+/** 解析一条节点链接；不是已知协议时返回 null，格式错误时抛出 Error。 */
 export function parseUriNode(line) {
   const m = /^([a-zA-Z0-9+.-]+):\/\//.exec(String(line).trim());
   if (!m) return null;

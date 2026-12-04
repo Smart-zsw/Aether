@@ -33,12 +33,12 @@ export function TraceList({ trace, limit = 300 }) {
                 <span class="trace-from muted">{flagged(x.from)}</span>
                 <Icon name="arrowRight" size={13} />
                 <span class="trace-to">{flagged(x.to)}</span>
-                {x.surge && <span class="tag" title={x.surge}>Surge 不支持</span>}
+                {x.surgeSkip && <span class="tag" title={x.surgeSkip}>Surge 不支持</span>}
               </>
             ) : (
               <>
                 <span class="trace-to">{flagged(x.to)}</span>
-                {x.surge && <span class="tag" title={x.surge}>Surge 不支持</span>}
+                {x.surgeSkip && <span class="tag" title={x.surgeSkip}>Surge 不支持</span>}
               </>
             )}
           </li>

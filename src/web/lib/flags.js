@@ -1,6 +1,6 @@
 /**
- * 国旗显示：系统不一定能显示国旗 emoji。Windows 完全不显示（只显示两个字母），
- * 地区设为中国大陆的苹果设备不显示 🇹🇼。在画布上试画并检查是否为彩色来判断；
+ * 国旗显示：系统不一定能显示国旗 emoji。Windows 完全不显示（只显示两个字母），有的系统只显示其中一部分。
+ * 在画布上试画并检查是否为彩色来判断；
  * 显示不了时改用内嵌的 Twemoji 国旗字体（样式见 styles.css 的 .flag-font 与 .flag-emoji）。
  */
 import { h } from 'preact';
@@ -40,8 +40,8 @@ export function setupFlagFont() {
   if (!renders('\u{1F1FA}\u{1F1F8}')) document.documentElement.classList.add('flag-font');
 }
 
-/** 国旗对应的地区代码，如 🇹🇼 → TW。 */
-export const flagCode = flag => Array.from(flag, c => String.fromCharCode(c.codePointAt(0) - 0x1f1e6 + 65)).join('');
+/** 国旗对应的地区代码，如 🇭🇰 → HK。 */
+const flagCode = flag => Array.from(flag, c => String.fromCharCode(c.codePointAt(0) - 0x1f1e6 + 65)).join('');
 
 /** 返回可直接渲染的内容：系统显示不了的单个国旗用内嵌字体显示。 */
 export function flagged(text) {

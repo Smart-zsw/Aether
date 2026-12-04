@@ -1,5 +1,5 @@
 /**
- * Clash / mihomo / Stash 的 YAML 订阅：读取 proxies（旧版为 Proxy）列表。
+ * Clash YAML 订阅（mihomo、Stash 等客户端也使用这种格式）：读取 proxies（旧版为 Proxy）列表。
  * 字段与节点模型一致，这里只兼容旧版写法（ws-path / ws-headers、ss 的 obfs / obfs-host 等）。
  */
 import { parseYaml } from '../../util/yaml-parse.js';
@@ -17,7 +17,7 @@ export function parseClashYaml(text) {
 }
 
 /** 把旧版 Clash 字段转换为 mihomo 字段。 */
-export function upgradeLegacy(p) {
+function upgradeLegacy(p) {
   if (!p || typeof p !== 'object') return p;
   const n = { ...p };
   if (n['ws-path'] !== undefined || n['ws-headers'] !== undefined) {

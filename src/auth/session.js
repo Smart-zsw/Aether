@@ -15,11 +15,11 @@ import { sha256Hex } from '../util/sha256.js';
 import { hasOwn } from '../util/text.js';
 import { verifyTotp } from './otp.js';
 
-export const COOKIE = '__Host-aether';
+const COOKIE = '__Host-aether';
 /** 登录锁定的时长（秒），同时用作 429 应答的 Retry-After。 */
 export const LOCK_WINDOW = 900;
-export const IDLE_TTL = 2 * 3600;
-export const ABS_TTL = 12 * 3600;
+const IDLE_TTL = 2 * 3600;
+const ABS_TTL = 12 * 3600;
 const MAX_SESSIONS = 10;
 const WINDOW = LOCK_WINDOW, IP_LIMIT = 5, GLOBAL_LIMIT = 20;
 const SESSIONS = K.sessions;
@@ -110,7 +110,7 @@ function failState() {
 }
 
 /** 当前是否禁止该来源登录。返回剩余锁定秒数，未锁定为 0。 */
-export function loginLocked(ip) {
+function loginLocked(ip) {
   const f = failState();
   const t = now();
   if (f.global.length >= GLOBAL_LIMIT) return WINDOW - (t - f.global[0]);

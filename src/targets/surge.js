@@ -1,11 +1,18 @@
-import { computeClosure, groupMembers, pruneByUpstream } from '../surge/model.js';
-import { builtinName, getParam, parseKV, proxyNameForLine, proxyToLine } from '../surge/parse.js';
-import { hasOwn, isComment, lines, maskUrl, q, qName } from '../util/text.js';
-import { VERSION } from '../version.js';
+/**
+ * Surge 托管配置（供其他 Surge 设备订阅，含 iPhone）。节点、策略组与规则沿用本机写法，
+ * 去掉 iOS 不支持或与本机绑定的内容，以及引用了不导出策略的部分。
+ */
+import { builtinName, getParam, parseGroupLine, proxyNameForLine, proxyToLine, splitSections } from '../surge/parse.js';
+import { isComment, lines, q, qName } from '../util/text.js';
+import { REASON } from './reason.js';
+import {
+  PROXY_DROP_FOR_IOS, checkSurgeFormat, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup,
+  passthroughSections, shortRule,
+} from './common.js';
 
-// ───────────────────────────── 输出：Surge 托管配置（供其他 Surge 设备订阅） ─────────────────────────────
+const ID = 'surge';
 
-export const GENERAL_ALLOW = new Set(['dns-server', 'encrypted-dns-server', 'encrypted-dns-follow-outbound-mode', 'encrypted-dns-skip-cert-verification',
+const GENERAL_ALLOW = new Set(['dns-server', 'encrypted-dns-server', 'encrypted-dns-follow-outbound-mode', 'encrypted-dns-skip-cert-verification',
   'hijack-dns', 'ipv6', 'ipv6-vif', 'skip-proxy', 'exclude-simple-hostnames', 'always-real-ip', 'always-raw-tcp-hosts', 'always-raw-tcp-keywords',
   'force-http-engine-hosts', 'internet-test-url', 'proxy-test-url', 'proxy-test-udp', 'test-timeout', 'udp-policy-not-supported-behaviour',
   'udp-priority', 'block-quic', 'show-error-page', 'show-error-page-for-reject', 'use-local-host-item-for-proxy', 'allow-dns-svcb',
@@ -14,41 +21,15 @@ export const GENERAL_ALLOW = new Set(['dns-server', 'encrypted-dns-server', 'enc
   'include-all-networks', 'include-local-networks', 'include-apns', 'include-cellular-services', 'include-device-communication',
   'compatibility-mode', 'auto-suspend', 'hide-vpn-icon']);
 
-export const PROXY_DROP_FOR_IOS = new Set(['interface', 'allow-other-interface', 'dns-follow-interface']);
-export const NOT_EXPORTED_TYPES = { external: 'external 类型仅支持 macOS', tailscale: 'Tailscale 策略与设备绑定，不可导出', wireguard: '包含私钥，默认不导出', ssh: '包含私钥，默认不导出' };
 // 手册只标了 Mac 的版本要求（h2-connect：Mac 6.6.0+；trust-tunnel：Mac 6.4.4+），导出会让 iPhone 配置加载失败
-export const IOS_UNSUPPORTED_TYPES = { 'h2-connect': 'Surge iOS 不支持 h2-connect 类型', 'trust-tunnel': 'Surge iOS 不支持 trust-tunnel 类型' };
-export const GROUP_DROP_FOR_EXPORT = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
+const IOS_UNSUPPORTED_TYPES = new Set(['h2-connect', 'trust-tunnel']);
+const GROUP_DROP_FOR_EXPORT = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
   'external-policy-modifier', 'external-policy-name-prefix']);
-export const PASSTHROUGH_SECTIONS = ['URL Rewrite', 'Header Rewrite', 'Body Rewrite', 'Map Local', 'Script', 'SSID Setting'];
 
-export function isPrivateIp(s) {
-  return /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(s) || /^(fc|fd|fe80)/i.test(s) || s === '::1';
-}
-
-export function toSurge(model, opts) {
-  opts = opts || {};
-  const rep = model.report;
-  const { needGroups, needNodes } = computeClosure(model);
-  // 先按类型选出可导出的节点，再剔除前置代理（underlying-proxy）不在导出范围内的节点，直到不再变化（前置可以成链）
-  const exported = new Set();
-  for (const name of model.proxyOrder) {
-    if (!needNodes.has(name)) continue;
-    const p = model.proxies.get(name);
-    if (NOT_EXPORTED_TYPES[p.type] && !(opts.exportKeys && (p.type === 'wireguard' || p.type === 'ssh'))) {
-      rep.nodes.push({ name, target: 'Surge', reason: NOT_EXPORTED_TYPES[p.type] });
-      continue;
-    }
-    if (IOS_UNSUPPORTED_TYPES[p.type]) {
-      rep.nodes.push({ name, target: 'Surge', reason: IOS_UNSUPPORTED_TYPES[p.type] });
-      continue;
-    }
-    exported.add(name);
-  }
+/** 生成 Surge 托管配置正文（不含首行的 #!MANAGED-CONFIG，应答时加上）。返回 {text, nodeCount, groupCount, ruleCount, rulesetCount}。 */
+export function buildSurge(model, opts = {}) {
+  const { exported, needGroups } = exportNodes(model, opts, ID, p => IOS_UNSUPPORTED_TYPES.has(p.type) ? { skip: REASON.iosUnsupported(p.type) } : { out: null }, true);
   const okPolicy = n => !!builtinName(n) || exported.has(n) || needGroups.has(n);
-  pruneByUpstream(exported, name => getParam(model.proxies.get(name), 'underlying-proxy'), okPolicy,
-    (name, up) => rep.nodes.push({ name, target: 'Surge', reason: '前置代理「' + up + '」不在导出范围内' }));
-  // exported 按 proxyOrder 的顺序加入，删除不改变其余元素的顺序
   const nodeLines = [];
   for (const name of exported) {
     const p = model.proxies.get(name);
@@ -58,128 +39,99 @@ export function toSurge(model, opts) {
   for (const gname of model.groupOrder) {
     if (!needGroups.has(gname)) continue;
     const g = model.groups.get(gname);
-    if (g.type === 'subnet' || g.type === 'ssid') { groupLines.push(subnetGroupLine(g, okPolicy, rep)); continue; }
-    let mem = groupMembers(model, g).filter(okPolicy);
-    if (!mem.length) { mem = ['REJECT']; rep.groups.push({ name: gname, target: 'Surge', reason: '无可用成员，已设为 REJECT' }); }
+    if (isSubnetGroup(g)) { groupLines.push(subnetGroupLine(model, g, okPolicy)); continue; }
+    const mem = groupPolicies(model, g, n => okPolicy(n) ? n : null, ID, 'REJECT');
     const params = g.params.filter(([k, v]) => {
       if (GROUP_DROP_FOR_EXPORT.has(k)) return false;
-      if (k === 'underlying-proxy' && !okPolicy(v)) { rep.groups.push({ name: gname, target: 'Surge', reason: '前置代理「' + v + '」不在导出范围内，已去掉' }); return false; }
+      if (k === 'underlying-proxy' && !okPolicy(v)) { model.report.groups.push({ item: gname, target: ID, reason: REASON.upstream(v) }); return false; }
       return true;
     }).map(([k, v]) => k + '=' + q(v));
-    groupLines.push(groupNameForLine(gname) + ' = ' + [g.type].concat(mem.map(qName), params).join(', '));
+    groupLines.push(proxyNameForLine(gname) + ' = ' + [g.type].concat(mem.map(qName), params).join(', '));
   }
-  const ruleLines = [];
+  const ruleLines = [], used = new Set();
+  const walk = r => { if (isRulesetRule(r)) used.add(r.value); (r.subs || []).forEach(walk); };
   for (const r of model.rules) {
     const bad = ruleUsesMissing(r, okPolicy, model);
-    if (bad) { rep.rules.push({ rule: shortRule(r), target: 'Surge', reason: bad }); continue; }
+    if (bad) { model.report.rules.push({ item: shortRule(r), target: ID, reason: bad }); continue; }
     ruleLines.push(r.raw);
+    walk(r);
   }
   // 按导出结果补 FINAL：原配置的 FINAL 指向不导出的策略而被跳过时也要补上
   if (!ruleLines.some(l => /^\s*FINAL\s*,/i.test(l))) ruleLines.push('FINAL,DIRECT');
 
-  const out = [];
-  out.push('#!FORBIDDEN-AUTO-UPGRADE smart-group');
-  out.push('# 由 Aether ' + VERSION + ' 根据 Surge for Mac 配置自动生成，请勿手动修改。');
-  out.push('');
-  out.push('[General]');
-  const gen = model.general;
-  const hasEnc = gen.some(kv => kv.key === 'encrypted-dns-server');
-  for (const kv of gen) {
-    if (kv.key === 'doh-server' && !hasEnc) { out.push('encrypted-dns-server = ' + kv.value); continue; }
-    if (GENERAL_ALLOW.has(kv.key)) out.push(kv.key + ' = ' + kv.value);
-  }
-  out.push('');
-  out.push('[Proxy]');
-  nodeLines.forEach(l => out.push(l));
-  out.push('');
-  out.push('[Proxy Group]');
-  groupLines.forEach(l => out.push(l));
-  out.push('');
-  out.push('[Rule]');
-  ruleLines.forEach(l => out.push(l));
+  const out = ['#!FORBIDDEN-AUTO-UPGRADE smart-group', headerComment(), '', '[General]', ...generalLines(model)];
+  out.push('', '[Proxy]', ...nodeLines, '', '[Proxy Group]', ...groupLines, '', '[Rule]', ...ruleLines);
   // 导出含私钥的节点时，带上它们引用的 WireGuard 段与密钥库条目
-  if (opts.exportKeys) {
+  if (opts.exportSecrets) {
     const keys = new Set();
     for (const name of exported) {
       const p = model.proxies.get(name);
       if (p.type === 'wireguard') {
         const sec = getParam(p, 'section-name');
-        if (sec && model.wireguard[sec]) { out.push(''); out.push('[WireGuard ' + sec + ']'); model.wireguard[sec].forEach(kv => out.push(kv.key + ' = ' + kv.value)); }
+        if (sec && model.wireguard[sec]) { out.push('', '[WireGuard ' + sec + ']'); model.wireguard[sec].forEach(kv => out.push(kv.key + ' = ' + kv.value)); }
       }
       if (p.type === 'ssh' && getParam(p, 'private-key')) keys.add(getParam(p, 'private-key'));
     }
     const ks = model.keystore.filter(kv => keys.has(kv.key));
-    if (ks.length) { out.push(''); out.push('[Keystore]'); ks.forEach(kv => out.push(kv.key + ' = ' + kv.value)); }
+    if (ks.length) { out.push('', '[Keystore]'); ks.forEach(kv => out.push(kv.key + ' = ' + kv.value)); }
   }
-  // 内联规则集
   for (const name of Object.keys(model.inlineRulesets)) {
-    out.push(''); out.push('[Ruleset ' + name + ']');
+    out.push('', '[Ruleset ' + name + ']');
     lines(model.inlineRulesets[name]).forEach(l => out.push(l));
   }
-  // [Host]
-  if (model.host.length) {
-    out.push(''); out.push('[Host]');
-    for (const kv of model.host) {
-      const v = kv.value;
-      const m = /^server\s*:\s*(.+)$/i.exec(v);
-      if (m && m[1].split(',').map(x => x.trim()).some(x => isPrivateIp(x.replace(/:\d+$/, '')))) { rep.other.push({ item: '[Host] ' + kv.key, target: 'Surge', reason: '指向局域网 DNS 服务器' }); continue; }
-      if (/^(RULE-SET|DOMAIN-SET):/i.test(kv.key) && !/^(RULE-SET|DOMAIN-SET):https?:\/\//i.test(kv.key)) { rep.other.push({ item: '[Host] ' + kv.key, target: 'Surge', reason: '引用本地文件' }); continue; }
-      out.push(kv.raw.trim());
-    }
-  }
-  for (const sec of PASSTHROUGH_SECTIONS) {
-    const t = model.sections[sec];
-    if (!t || !lines(t).some(l => !isComment(l))) continue;
-    out.push(''); out.push('[' + sec + ']');
-    for (const ln of lines(t)) {
-      if (sec === 'Script' && !isComment(ln)) {
-        const sp = /script-path\s*=\s*("?)([^,"]+)\1/.exec(ln);
-        if (sp && !/^https?:\/\//i.test(sp[2])) { rep.other.push({ item: '[Script] ' + ln.split('=')[0].trim(), target: 'Surge', reason: '脚本为本地文件' }); continue; }
-      }
-      if (sec === 'Map Local' && !isComment(ln)) {
-        const dm = /data\s*=\s*("?)([^,"]+)\1/.exec(ln);
-        if (dm && !/^https?:\/\//i.test(dm[2]) && !/data-type\s*=\s*(text|base64)/i.test(ln)) { rep.other.push({ item: '[Map Local] 规则', target: 'Surge', reason: '数据为本地文件' }); continue; }
-      }
-      out.push(ln);
-    }
-  }
-  // [MITM]（不带证书）
-  const mitm = parseKV(model.sections['MITM'] || '').filter(kv => !/^ca-(p12|passphrase)$/i.test(kv.key));
-  if (mitm.length) {
-    out.push(''); out.push('[MITM]');
-    mitm.forEach(kv => out.push(kv.key + ' = ' + kv.value));
-  }
+  out.push(...hostSection(model, ID, true));
+  out.push(...passthroughSections(model, ID));
   out.push('');
-  return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length };
+  return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: used.size };
 }
-export function groupNameForLine(n) { return proxyNameForLine(n); }
 
-/** subnet / ssid 分组：全部策略都在导出范围内时原样输出；否则去掉指向不导出策略的条目，默认策略改为 REJECT。 */
-export function subnetGroupLine(g, okPolicy, rep) {
-  if (g.params.every(([k, v]) => (k !== 'default' && k !== 'underlying-proxy') || okPolicy(v)) && g.subnet.every(([, v]) => okPolicy(v))) return g.raw;
+/** 发布前检查：在 checkSurgeFormat 之外，[Proxy Group] 能读回全部策略组。 */
+export function check(out) {
+  const reasons = checkSurgeFormat(out);
+  const groups = lines(splitSections(out.text)['Proxy Group']).filter(l => !isComment(l)).map(parseGroupLine).filter(Boolean).length;
+  if (groups !== out.groupCount) reasons.push('回读校验失败：策略组数不一致');
+  return reasons;
+}
+
+/** [General]：只保留 iPhone 也适用的项；旧写法 doh-server 在没有 encrypted-dns-server 时改写为后者。 */
+function generalLines(model) {
+  const gen = model.general;
+  const hasEnc = gen.some(kv => kv.key === 'encrypted-dns-server');
+  const out = [];
+  for (const kv of gen) {
+    if (kv.key === 'doh-server' && !hasEnc) out.push('encrypted-dns-server = ' + kv.value);
+    else if (GENERAL_ALLOW.has(kv.key)) out.push(kv.key + ' = ' + kv.value);
+  }
+  return out;
+}
+
+/** subnet / ssid 组中引用策略的参数；条件（g.subnet，含旧式 ssid 组的 cellular）也都引用策略。 */
+const SUBNET_POLICY_PARAMS = new Set(['default', 'underlying-proxy']);
+
+/**
+ * subnet / ssid 策略组：引用的策略（默认策略、前置代理与各条件的策略）都在导出范围内时原样输出；
+ * 否则去掉指向不导出策略的条件与前置代理，不可用的默认策略换成 REJECT，并写进报告。
+ */
+function subnetGroupLine(model, g, okPolicy) {
+  if (g.params.every(([k, v]) => !SUBNET_POLICY_PARAMS.has(k) || okPolicy(v)) && g.subnet.every(([, v]) => okPolicy(v))) return g.raw;
+  const rep = model.report;
   const parts = [g.type];
   for (const [k, v] of g.params) {
-    if (k === 'default' && !okPolicy(v)) { rep.groups.push({ name: g.name, target: 'Surge', reason: '默认策略「' + v + '」不在导出范围内，已改为 REJECT' }); parts.push('default=REJECT'); continue; }
-    if (k === 'underlying-proxy' && !okPolicy(v)) continue;
+    if (k === 'default' && !okPolicy(v)) { rep.groups.push({ item: g.name, target: ID, reason: REASON.subnetDefault(v) }); parts.push('default=REJECT'); continue; }
+    if (k === 'underlying-proxy' && !okPolicy(v)) { rep.groups.push({ item: g.name, target: ID, reason: REASON.upstream(v) }); continue; }
     parts.push(k + '=' + q(v));
   }
   for (const [k, v] of g.subnet) {
-    if (!okPolicy(v)) { rep.groups.push({ name: g.name, target: 'Surge', reason: '「' + k + '」的策略「' + v + '」不在导出范围内，已去掉' }); continue; }
+    if (!okPolicy(v)) { rep.groups.push({ item: g.name, target: ID, reason: REASON.subnetCondition(k) }); continue; }
     parts.push(k + '=' + qName(v));
   }
-  return groupNameForLine(g.name) + ' = ' + parts.join(', ');
+  return proxyNameForLine(g.name) + ' = ' + parts.join(', ');
 }
 
-export function ruleUsesMissing(r, okPolicy, model) {
-  if (r.policy && !okPolicy(r.policy) && !/^DEVICE:/i.test(r.policy)) return '策略「' + r.policy + '」不在导出范围内';
-  if ((r.type === 'RULE-SET' || r.type === 'DOMAIN-SET') && r.value && !/^https?:\/\//i.test(r.value)) {
-    const v = r.value;
-    if (v !== 'LAN' && v !== 'SYSTEM' && !hasOwn(model.inlineRulesets, v)) return '规则集为本地文件';
-  }
+/** 规则引用了不导出的策略或本地规则集时返回原因（逻辑规则检查其中的子规则），否则返回 null。 */
+function ruleUsesMissing(r, okPolicy, model) {
+  if (r.policy && !okPolicy(r.policy) && !/^DEVICE:/i.test(r.policy)) return REASON.policy(r.policy);
+  if (isRulesetRule(r) && r.value && isLocalRuleset(model, r.value)) return REASON.localRuleset;
   if (r.subs) for (const s of r.subs) { const b = ruleUsesMissing(s, () => true, model); if (b) return b; }
   return null;
-}
-export function shortRule(r) {
-  const s = r.raw || (r.type + (r.value ? ',' + r.value : ''));
-  return s.replace(/https?:\/\/[^,\s"]+/g, m => maskUrl(m)).slice(0, 160);
 }

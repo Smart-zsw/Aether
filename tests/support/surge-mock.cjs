@@ -1,5 +1,5 @@
 /* Surge 脚本环境替身：为 $persistentStore、$httpAPI、$httpClient、$notification、$done 等提供内存实现，
- * 并模拟 http-request、cron、event 三类脚本调用。供 tests/runtime.cjs、test/regressions.test.js 与 scripts/dev/server.mjs 共用；
+ * 并模拟 http-request、cron、event 三类脚本调用。供 tests/runtime.cjs、tests/unit/regressions.test.js 与 scripts/dev/server.mjs 共用；
  * 在 Node（require）与 JavaScriptCore（load 后读取 globalThis.AetherSurgeMock）中均可使用。
  *
  * opts：
@@ -15,19 +15,18 @@
     const G = globalThis;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
     const env = {
-      store: {}, notes: [], logbook: [], httpGets: [], apiCalls: [], logs: [], done: null,
+      store: {}, httpGets: [], done: null,
       revision: 1, sections: Object.assign({}, opts.sections), resources: Object.assign({}, opts.resources),
     };
-    const names = () => Object.keys(env.sections).filter(n => n !== '__order');
+    const names = () => Object.keys(env.sections);
     G.$persistentStore = {
       read: k => (hasOwn(env.store, k) ? env.store[k] : null),
       write: (v, k) => { if (v == null) delete env.store[k]; else env.store[k] = String(v); return true; },
     };
-    G.$notification = { post: (t, s, b, o) => env.notes.push({ t, s, b, o }) };
-    G.$surge = { logbook: s => env.logbook.push(s) };
+    G.$notification = { post: () => {} };
+    G.$surge = { logbook: () => {} };
     G.$environment = opts.environment || { 'surge-build': '9999', 'surge-version': '6.12.0', system: 'macOS' };
     G.$httpAPI = (method, path, body, cb) => {
-      env.apiCalls.push(method + ' ' + path);
       if (path === '/v1/profiles/sections') return cb({ sections: names().map(n => ({ section: n, lines: String(env.sections[n]).split('\n').length, revision: env.revision, editable: true, exists: true })) });
       if (path === '/v1/profiles/section' && method === 'GET') return cb({ content: env.sections[body.name], revision: env.revision });
       if (path === '/v1/profiles/section' && method === 'POST') {
@@ -52,7 +51,7 @@
         cb(null, { status: r.status || 200, headers: r.headers || {} }, r.body);
       },
     };
-    G.console = { log: s => { env.logs.push(String(s)); if (opts.echo) opts.echo(String(s)); } };
+    G.console = { log: s => { if (opts.echo) opts.echo(String(s)); } };
     G.$done = x => { env.done = x === undefined ? null : x; };
     G.$argument = opts.argument;
 

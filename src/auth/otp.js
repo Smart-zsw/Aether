@@ -3,9 +3,8 @@
  * 与常见的验证器应用（Google Authenticator、Microsoft Authenticator、1Password 等）兼容。
  */
 import { sha1Bytes } from '../util/sha1.js';
-import { utf8Encode } from '../util/base64.js';
 
-export function hmac(hash, key, msg, blockSize = 64) {
+function hmac(hash, key, msg, blockSize = 64) {
   let k = key.length > blockSize ? hash(key) : key.slice();
   while (k.length < blockSize) k.push(0);
   const ipad = k.map(b => b ^ 0x36), opad = k.map(b => b ^ 0x5c);
@@ -71,5 +70,3 @@ export function verifyTotp(secretB32, code, nowSec, lastStep = -1) {
 export function otpauthUri(secretB32, account, issuer = 'Aether') {
   return 'otpauth://totp/' + encodeURIComponent(issuer + ':' + account) + '?secret=' + secretB32 + '&issuer=' + encodeURIComponent(issuer) + '&algorithm=SHA1&digits=6&period=30';
 }
-
-export { utf8Encode };

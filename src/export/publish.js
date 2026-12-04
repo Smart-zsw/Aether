@@ -6,7 +6,7 @@
 import { K, ADMIN_HOST, api, logEvent, notify, now, sread, swrite } from '../runtime/env.js';
 import { adminUrl } from '../runtime/args.js';
 import { readSettings } from '../runtime/settings.js';
-import { generate } from '../core/check.js';
+import { generate } from './generate.js';
 import { parseKV, kvGet } from '../surge/parse.js';
 import { bool, hash } from '../util/text.js';
 import { VERSION } from '../version.js';
@@ -19,7 +19,7 @@ export const LOCK_TTL = 290;
  * 取锁，成功时返回本次的锁标识，失败返回 null。存储没有原子操作：写入后稍等片刻再读回确认，
  * 缩小两个脚本同时取锁时都以为自己拿到的窗口。
  */
-export async function takeLock() {
+async function takeLock() {
   const l = sread(K.lock);
   if (l && now() - l.at < LOCK_TTL) return null;
   const me = { at: now(), id: Math.random().toString(36).slice(2) };
@@ -30,7 +30,7 @@ export async function takeLock() {
 }
 
 /** 释放锁；只释放自己持有的那把（任务超过 LOCK_TTL 后锁可能已被别的任务取得）。 */
-export function releaseLock(id) {
+function releaseLock(id) {
   const l = sread(K.lock);
   if (l && l.id === id) swrite(K.lock, null);
 }
@@ -44,19 +44,44 @@ async function withLock(fn) {
   try { return await fn(); } finally { releaseLock(id); }
 }
 
+/** 合并各客户端登记的规则集：允许访问的标识、内联规则集与规则段。 */
+function mergeRulesets(list) {
+  const out = { allow: [], inline: {}, segs: {} };
+  const allow = new Set();
+  for (const r of list) {
+    r.allow.forEach(id => allow.add(id));
+    Object.assign(out.inline, r.inline);
+    Object.assign(out.segs, r.segs);
+  }
+  out.allow = Array.from(allow).sort();
+  return out;
+}
+
+/**
+ * 发布内容：body 以注册表 id 为键保存各订阅文件的正文（含附属文件）；rs 为规则集应答所需的数据（允许访问的标识、内联规则集与规则段）；
+ * counts.byTarget 以客户端 id 为键记录节点、策略组、规则与所引用规则集的数量，Clash 另有最低内核版本 minCore；
+ * report 为导出报告，collectWarn 为采集时的警告（外部策略组或规则集下载失败等）。
+ */
 function pack(res, col) {
+  const body = {}, byTarget = {}, sets = [];
+  for (const [id, r] of Object.entries(res.outputs)) {
+    body[id] = r.text;
+    Object.assign(body, r.extra || {});
+    byTarget[id] = { nodes: r.nodeCount, groups: r.groupCount, rules: r.ruleCount, rulesets: r.rulesetCount };
+    if (r.minCore) byTarget[id].minCore = r.minCore;
+    if (r.rs) sets.push(r.rs);
+  }
+  const rs = mergeRulesets(sets);
   return {
-    at: now(), version: VERSION,
-    surge: res.surge.text, mihomo: res.mihomo.text, v2ray: res.v2ray.text,
-    hash: hash(res.surge.text + '\n' + res.mihomo.text + '\n' + res.v2ray.text),
-    counts: {
-      nodes: res.surge.nodeCount, groups: res.surge.groupCount, rules: res.surge.ruleCount,
-      mNodes: res.mihomo.nodeCount, mGroups: res.mihomo.groupCount, mRules: res.mihomo.ruleCount, providers: res.mihomo.providerCount,
-      vNodes: res.v2ray.nodeCount,
-    },
-    minCore: res.mihomo.minCore, userinfo: col.userinfo, externalCount: col.externalCount || 0, report: res.report, warn: col.warn, reasons: res.check.reasons,
+    at: now(), version: VERSION, body, rs,
+    hash: hash(Object.keys(body).sort().map(k => k + '\n' + body[k]).concat(JSON.stringify(rs)).join('\n')),
+    counts: { byTarget },
+    userinfo: col.userinfo, externalCount: col.externalCount || 0, report: res.model.report, collectWarn: col.warn, reasons: res.check.reasons,
   };
 }
+
+/** Surge 托管配置的计数摘要，用于通知与活动记录。 */
+const summary = c => { const s = c.byTarget.surge; return '节点 ' + s.nodes + '，策略组 ' + s.groups + '，规则 ' + s.rules; };
 
 const SAVE_FAILED = '保存发布内容失败（可能超出 Surge 持久化存储的大小限制）';
 
@@ -68,8 +93,8 @@ function save(key, v) { if (!swrite(key, v)) throw new Error(SAVE_FAILED); }
  * 管理页只读它，不必解析可能有几 MB 的发布内容；发布、强制发布、回滚与待发布版本变化时同步更新。
  */
 function metaOf(c) {
-  return { at: c.at, checkedAt: c.checkedAt, hash: c.hash, counts: c.counts, forced: !!c.forced, minCore: c.minCore,
-    externalCount: c.externalCount || 0, listen: c.listen || '', warn: c.warn || [], report: c.report || null };
+  return { at: c.at, checkedAt: c.checkedAt, hash: c.hash, counts: c.counts, forced: !!c.forced,
+    externalCount: c.externalCount || 0, listen: c.listen || '', collectWarn: c.collectWarn || [], report: c.report || null };
 }
 function writeMeta(patch) { swrite(K.meta, Object.assign(sread(K.meta) || {}, patch)); }
 
@@ -77,7 +102,7 @@ function writeMeta(patch) { swrite(K.meta, Object.assign(sread(K.meta) || {}, pa
 export function loadMeta() { return sread(K.meta) || { cur: null, prevAt: 0, pendingAt: 0 }; }
 
 /** 正文以外随版本发给客户端或显示的信息；正文与这些都没变时，发布内容不必重写。 */
-const detailsOf = c => JSON.stringify([c.userinfo, c.counts, c.minCore, c.externalCount, c.listen, c.warn, c.report, c.version]);
+const detailsOf = c => JSON.stringify([c.userinfo, c.counts, c.externalCount, c.listen, c.collectWarn, c.report, c.version]);
 
 /** 发布新版本；正文未变化时只更新检查时间（附带信息有变化时才重写发布内容）。返回是否有变化。 */
 function publish(out, cur) {
@@ -102,7 +127,7 @@ function setPending(p) {
 }
 
 /** http-listen 不满足转发条件时给出提示。 */
-export function listenHint(general) {
+function listenHint(general) {
   const kv = parseKV(general || '');
   const hl = String(kvGet(kv, 'http-listen') || '').trim();
   const wifi = bool(kvGet(kv, 'allow-wifi-access') || 'false');
@@ -153,8 +178,8 @@ function mergeOpts(a, b) {
   return out;
 }
 
-/** 签名：配置与外部资源的轻量签名，加上影响生成结果的设置。 */
-function fullSig(ls, settings) { return ls.sig + '|keys=' + (settings.exportSecrets ? 1 : 0); }
+/** 签名：配置与外部资源的轻量签名，加上影响生成结果的设置与 Aether 版本（升级后按新版本重新生成）。 */
+function fullSig(ls, settings) { return ls.sig + '|keys=' + (settings.exportSecrets ? 1 : 0) + '|v=' + VERSION; }
 
 /** 执行一轮生成。seen.sigAt 记下最后一次开始读取签名的时间（毫秒），用于判断之后的重做请求是否已被本轮覆盖。 */
 async function regenerateOnce(args, why, opts, seen) {
@@ -178,7 +203,7 @@ async function regenerateOnce(args, why, opts, seen) {
       if (same || i >= 2) break;
     }
     const cur = sread(K.cur);
-    const res = generate(col.input, { prev: cur && cur.counts, exportKeys: settings.exportSecrets, nodeOverrides: managedNodes() });
+    const res = generate(col.input, { prev: cur && cur.counts, exportSecrets: settings.exportSecrets, nodeOverrides: managedNodes() });
     const out = pack(res, col);
     out.listen = listenHint(col.input.sections['General']);
     if (!out.userinfo) out.userinfo = subsUserinfo();
@@ -191,14 +216,14 @@ async function regenerateOnce(args, why, opts, seen) {
       setPending(null);
       st.lastReasons = [];
       st.lastError = null;
-      if (st.alerted) { notify('Aether', '配置已恢复发布', '节点 ' + out.counts.nodes + ' · 策略组 ' + out.counts.groups + ' · 规则 ' + out.counts.rules, adminUrl(args, ADMIN_HOST)); st.alerted = null; }
-      if (changed) logEvent('info', '发布', '已发布：节点 ' + out.counts.nodes + '，策略组 ' + out.counts.groups + '，规则 ' + out.counts.rules, true);
+      if (st.alerted) { notify('Aether', '配置已恢复发布', summary(out.counts), adminUrl(args, ADMIN_HOST)); st.alerted = null; }
+      if (changed) logEvent('info', '发布', '已发布：' + summary(out.counts), true);
       return { published: true, changed };
     }
     setPending(out);
     st.lastReasons = res.check.reasons;
     alertOnce(args, st, res.check.reasons);
-    logEvent('warn', '发布', '校验未通过，未发布：' + res.check.reasons[0] + (res.check.reasons.length > 1 ? '（另有 ' + (res.check.reasons.length - 1) + ' 项）' : ''));
+    logEvent('warn', '发布', '未通过校验，未发布：' + res.check.reasons[0] + (res.check.reasons.length > 1 ? '（另有 ' + (res.check.reasons.length - 1) + ' 项）' : ''));
     return { failed: true, reasons: res.check.reasons };
   } catch (e) {
     const msg = String((e && e.message) || e);

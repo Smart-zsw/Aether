@@ -1,8 +1,8 @@
 /**
  * 订阅内容解析入口：自动识别格式并解析为节点列表。
  *
- * 识别顺序：sing-box JSON → Clash/mihomo YAML → 含 [Proxy] / [server_local] 段的完整配置 → Base64 编码 → 逐行
- * （协议链接、Quantumult X、Loon、Surge 写法可以混在同一份订阅里）。
+ * 识别顺序：sing-box JSON → Clash YAML → 含 [Proxy] / [server_local] 段的完整配置 → Base64 编码 → 逐行
+ * （节点链接、Quantumult X、Loon、Surge 写法可以混在同一份订阅里）。
  * 返回 {format, nodes, errors}：nodes 为规范化后的节点；errors 为 [{line, text, reason}]，不会因单个节点出错而整体失败。
  */
 import { decodeBase64, looksLikeBase64 } from '../../util/base64.js';
@@ -13,7 +13,7 @@ import { isClashYaml, parseClashYaml } from './clash.js';
 import { isSingBoxJson, parseSingBox } from './singbox.js';
 import { parseUriNode } from './uri.js';
 import { isLoonLine, parseLoonLine } from './loon.js';
-import { isQxLine, parseQxLine } from './qx.js';
+import { isQuantumultXLine, parseQuantumultXLine } from './quantumult-x.js';
 import { parseSurgeLine } from './surge.js';
 
 const MAX_DEPTH = 3;
@@ -22,20 +22,20 @@ const snippet = s => { const t = String(s).trim(); return t.length > 80 ? t.slic
 function finish(result, raw, where, text) {
   if (raw == null) return;
   if (raw.error) { result.errors.push({ line: where, text: snippet(raw.name || text || ''), reason: raw.error }); return; }
-  // 解析器交来的对象用完即弃，规范化时直接在它上面修改，不再深拷贝（大订阅的每个节点都会经过这里）
+  // 解析器交来的对象用完即弃，规范化时直接在它上面修改，省去深拷贝（大订阅的每个节点都会经过这里）
   try { result.nodes.push(normalizeNode(raw, { owned: true })); }
   catch (e) { result.errors.push({ line: where, text: snippet(raw.name || text || ''), reason: e instanceof NodeError ? e.message : String(e.message || e) }); }
 }
 
-/** 解析一行（链接、Quantumult X、Loon 或 Surge 写法）。返回节点对象、null（非节点行）或抛出。 */
-export function parseLine(line) {
+/** 解析一行（节点链接、Quantumult X、Loon 或 Surge 写法）。返回节点对象、null（非节点行）或抛出。 */
+function parseLine(line) {
   const t = line.trim();
   if (/^[a-z0-9+.-]+:\/\//i.test(t)) {
     const n = parseUriNode(t);
     if (n === null) throw new Error('不支持的链接协议 ' + t.split(':')[0]);
     return n;
   }
-  if (isQxLine(t)) return parseQxLine(t);
+  if (isQuantumultXLine(t)) return parseQuantumultXLine(t);
   if (/^("(?:[^"\\]|\\.)*"|[^=]+)\s*=\s*[a-z0-9-]+\s*,/i.test(t)) return isLoonLine(t) ? parseLoonLine(t) : parseSurgeLine(t);
   return null;
 }
@@ -61,7 +61,7 @@ export function parseSubscription(input, depth = 0) {
   if (/^\s*\[(Proxy|server_local)\]\s*$/mi.test(text)) {
     const s = splitSections(text);
     body = s.Proxy || s.server_local || '';
-    result.format = s.Proxy ? 'surge-profile' : 'qx-profile';
+    result.format = s.Proxy ? 'surge-profile' : 'quantumult-x-profile';
   } else if (!/:\/\//.test(trimmed) && looksLikeBase64(trimmed) && depth < MAX_DEPTH) {
     const decoded = decodeBase64(trimmed);
     if (decoded && /[\x20-\x7e]/.test(decoded)) {
