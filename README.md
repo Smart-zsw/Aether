@@ -104,7 +104,7 @@ GEOIP,CN,DIRECT
 FINAL,节点选择,dns-failed
 ```
 
-规则可自行编写，也可引用他人维护的 Surge 格式规则集，例如 [SukkaW/Surge](https://github.com/SukkaW/Surge)。
+规则可自行编写，也可引用他人维护的 Surge 格式规则集，例如 [surge-rules](https://github.com/Smart-zsw/surge-rules)、[SukkaW/Surge](https://github.com/SukkaW/Surge)。
 
 **6. 在其他设备上订阅**：在「客户端订阅」中复制地址，或扫码、一键导入；各客户端默认每 24 小时更新。地址泄露时点击「更换地址」，旧地址立即失效。
 
@@ -134,6 +134,7 @@ FINAL,节点选择,dns-failed
 - **订阅更新**：开启自动更新的订阅每天 1:00 更新，Surge 启动时补更超过 20 小时未更新的订阅；网络错误重试一次；下载失败或只返回提示信息时保留上次的节点。
 - **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<文件>`，文件为 `Aether.conf`（Surge）、`Aether.yaml`（Clash）、`Aether.txt`（通用订阅）。
 - **规则集**：Surge 托管配置原样保留规则集地址；Clash 配置由 Aether 下载规则集并转换为 mihomo 格式写入。
+- **远程引用**：用 `#!include` 引用的段按展开后的内容导出，其他设备无需访问被引用的地址。
 - **不导出的内容**：Surge 独有的规则类型、仅支持 macOS 的策略类型与本地文件（列入导出报告），以及其他模块注入的内容。
 
 ## 安全
