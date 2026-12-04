@@ -29,7 +29,7 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 
 - **订阅**：填入地址即可，自动识别格式；默认依次以常见客户端的身份下载，并记住成功的那一种；读取流量与到期时间，也可手动填写；可按订阅开关每日自动更新，下载失败时保留上次的节点。
 - **节点处理**：两级规则（各机场、全局），提供筛选、重命名、旗帜、排序、重名处理、快捷设置与自定义脚本；可拖动排序、停用，编辑时实时预览每一步的结果。默认的三条全局规则（筛选信息条目、添加机场标识、重名处理）都可修改、停用或删除。
-- **分发**：生成 Surge、Clash、Stash、Shadowrocket、Quantumult X、Loon、Surfboard 的配置与通用订阅；发布前校验策略组引用、节点数量变化与输出格式，未通过时保留当前版本并发送通知；支持回滚、强制发布与导出报告。
+- **分发**：生成 Surge、Clash、Stash、Shadowrocket、Quantumult X、Loon、Surfboard 的配置与通用订阅；发布前逐个客户端读回输出，校验语法、名称引用、规则类型与规则集地址，以及节点数量变化，未通过时保留当前版本并发送通知；支持回滚、强制发布与导出报告。
 - **管理页**：浅色与深色主题，适配手机；总览以流向图展示从机场到各客户端的状态；`⌘K`（`Ctrl+K`）搜索页面、操作、订阅与节点；可开启公网入口，支持两步验证。
 
 ## 支持的协议与客户端
@@ -81,7 +81,7 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 - `[General]` 的 `http-listen` 监听局域网地址且不开启认证，例如 `0.0.0.0:6152`；
 - 供其他设备使用时：一个外网可访问的域名，以及负责 HTTPS 的反向代理（Nginx、Caddy、Lucky 等）。
 
-**1. 安装模块**：Surge →「模块」→「从 URL 安装模块…」，地址始终指向最新发布的版本：
+**1. 安装模块**：Surge →「模块」→「从 URL 安装模块…」，用以下地址安装一次即可，它始终指向最新发布的版本：
 
 ```
 https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.sgmodule
@@ -125,7 +125,7 @@ FINAL,节点选择,dns-failed
 
 **7. 远程管理**（可选）：在「设置」中开启公网管理入口（默认关闭），入口路径可自定义或随机生成。用 `https://<host>:<port>/aether/<入口路径>/` 与管理密钥登录，建议同时开启两步验证。
 
-**更新**：在 Surge 中更新模块即可获取最新版本。
+**更新**：脚本由 Surge 每 24 小时自动更新到最新发布的版本，也可以在 Surge 的外部资源中手动更新。脚本换版本后，第一次被请求或触发时按新版本重新生成全部配置；新版本生成的内容未通过校验时，订阅暂时返回 503，Aether 会发送通知，修正配置或在管理页强制发布后恢复。模块本身需要更新时（少见），Aether 会发送通知，并在管理页总览中提示，在 Surge 的「模块」中更新即可。
 
 **卸载**：先在管理页删除所有机场订阅（写入 `[Proxy]` 的节点随之移除），再在 Surge 中删除模块。
 
@@ -178,6 +178,8 @@ npm run dev               # 本地预览管理页（Surge 替身环境与示例�
 ```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/runtime.cjs
 ```
+
+发版时 Release 附件必须包含 `Aether.sgmodule` 与 `dist/Aether.js`：模块与其中的脚本都从 `releases/latest/download/` 下载。发版前可在 Mac 上运行 `scripts/release-check.sh`，它构建并生成样例，用 Surge 自带的 `surge-cli --check` 校验 Surge 托管配置；设置了 `MIHOMO`（mihomo 可执行文件）与 `MIHOMO_DIR`（含 GeoIP、ASN 数据库的目录）时，另用 `mihomo -t` 校验两份 Clash 样例。
 
 ## 致谢
 

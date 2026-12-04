@@ -48,7 +48,7 @@ load();
 const A = globalThis.__AetherCore;
 const env = createSurgeMock({
   sections: A.splitSections(conf),
-  argument: 'host=' + HOST + '&port=8443&admin=' + ADMIN,
+  argument: 'host=' + HOST + '&port=8443&admin=' + ADMIN + '&module=1',
   resources: {
     'https://aurora.example.com/sub': { headers: { 'Subscription-Userinfo': userinfo(812, 1000, 21) }, body: aurora },
     'https://nebula.example.net/api/sub': { headers: { 'Subscription-Userinfo': userinfo(64, 200, 5) }, body: nebula },

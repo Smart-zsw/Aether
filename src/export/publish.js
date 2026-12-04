@@ -1,7 +1,8 @@
 /**
  * 导出流程：检查变化 → 采集 → 生成 → 自检 → 发布（或保留当前版本并通知）。
  * 生成、强制发布与回滚共用一把基于存储的锁（带超时），同一时间只有一个在改发布内容。
- * 拿不到锁的生成请求留下「待重做」标记，由正在运行的任务结束前再生成一次，最新的改动不会丢。
+ * 定时任务、事件与管理页的生成拿不到锁时留下「待重做」标记，由它们之中正在运行的一个在结束前再生成一次，
+ * 或由下一个开始的合并进本轮，最新的改动不会丢；订阅请求触发的生成（onRequest）不读写这个标记。
  */
 import { K, ADMIN_HOST, api, logEvent, notify, now, sread, swrite } from '../runtime/env.js';
 import { adminUrl } from '../runtime/args.js';
@@ -17,12 +18,12 @@ export const LOCK_TTL = 290;
 
 /**
  * 取锁，成功时返回本次的锁标识，失败返回 null。存储没有原子操作：写入后稍等片刻再读回确认，
- * 缩小两个脚本同时取锁时都以为自己拿到的窗口。
+ * 缩小两个脚本同时取锁时都以为自己拿到的窗口。onRequest 记下持有者是订阅请求触发的生成（它不处理待重做标记）。
  */
-async function takeLock() {
+async function takeLock(onRequest) {
   const l = sread(K.lock);
   if (l && now() - l.at < LOCK_TTL) return null;
-  const me = { at: now(), id: Math.random().toString(36).slice(2) };
+  const me = { at: now(), id: Math.random().toString(36).slice(2), onRequest: !!onRequest };
   swrite(K.lock, me);
   await new Promise(ok => setTimeout(ok, 50));
   const back = sread(K.lock);
@@ -37,9 +38,9 @@ function releaseLock(id) {
 
 const BUSY = 'busy';
 
-/** 在锁内执行 fn（可以是异步函数）；锁被占用时返回 'busy'。 */
-async function withLock(fn) {
-  const id = await takeLock();
+/** 在锁内执行 fn（可以是异步函数）；锁被占用时返回 'busy'。onRequest 见 takeLock。 */
+async function withLock(fn, onRequest) {
+  const id = await takeLock(onRequest);
   if (!id) return BUSY;
   try { return await fn(); } finally { releaseLock(id); }
 }
@@ -89,17 +90,27 @@ const SAVE_FAILED = '保存发布内容失败（可能超出 Surge 持久化存�
 function save(key, v) { if (!swrite(key, v)) throw new Error(SAVE_FAILED); }
 
 /**
- * 发布元数据 {cur, prevAt, pendingAt}：cur 为当前版本中管理页用到的字段（见 metaOf，不含配置正文）。
+ * 发布元数据 {cur, prevAt, prevVersion, pendingAt}：cur 为当前版本中管理页用到的字段（见 metaOf，不含配置正文），
+ * prevAt、prevVersion 为上一版本的发布时间与生成它的 Aether 版本。
  * 管理页只读它，不必解析可能有几 MB 的发布内容；发布、强制发布、回滚与待发布版本变化时同步更新。
  */
 function metaOf(c) {
-  return { at: c.at, checkedAt: c.checkedAt, hash: c.hash, counts: c.counts, forced: !!c.forced,
+  return { at: c.at, checkedAt: c.checkedAt, hash: c.hash, version: c.version, counts: c.counts, forced: !!c.forced,
     externalCount: c.externalCount || 0, listen: c.listen || '', collectWarn: c.collectWarn || [], report: c.report || null };
 }
 function writeMeta(patch) { swrite(K.meta, Object.assign(sread(K.meta) || {}, patch)); }
 
-/** 读取发布元数据；从未写入过时返回各项为空的默认值。 */
-export function loadMeta() { return sread(K.meta) || { cur: null, prevAt: 0, pendingAt: 0 }; }
+/**
+ * 读取发布元数据；从未写入过时返回各项为空的默认值。
+ * 当前版本由其他版本的 Aether 生成时（脚本换版本后尚未重新生成），计数、导出报告等结构可能不同：
+ * cur 只保留发布时间、检查时间、哈希、版本号与是否强制发布，计数与导出报告为 null，外部策略组数、提示与采集警告为空。
+ */
+export function loadMeta() {
+  const m = sread(K.meta) || { cur: null, prevAt: 0, prevVersion: '', pendingAt: 0 };
+  const c = m.cur;
+  if (c && c.version !== VERSION) m.cur = { at: c.at || 0, checkedAt: c.checkedAt || 0, hash: c.hash || '', version: c.version || '', counts: null, forced: !!c.forced, externalCount: 0, listen: '', collectWarn: [], report: null };
+  return m;
+}
 
 /** 正文以外随版本发给客户端或显示的信息；正文与这些都没变时，发布内容不必重写。 */
 const detailsOf = c => JSON.stringify([c.userinfo, c.counts, c.externalCount, c.listen, c.collectWarn, c.report, c.version]);
@@ -116,7 +127,7 @@ function publish(out, cur) {
   out.checkedAt = out.at;
   if (cur) save(K.prev, cur);
   save(K.cur, out);
-  writeMeta(cur ? { cur: metaOf(out), prevAt: cur.at } : { cur: metaOf(out) });
+  writeMeta(cur ? { cur: metaOf(out), prevAt: cur.at, prevVersion: cur.version || '' } : { cur: metaOf(out) });
   return true;
 }
 
@@ -136,20 +147,54 @@ function listenHint(general) {
   return wifi ? null : msg;
 }
 
-function alertOnce(args, st, reasons) {
-  const key = hash(reasons.join('\n'));
+/** 当前发布的版本是否由其他版本的 Aether 生成（脚本换版本后尚未成功重新生成，订阅请求这时应答 503）。 */
+function curFromOtherVersion() {
+  const c = (sread(K.meta) || {}).cur;
+  return !!c && c.version !== VERSION;
+}
+
+/**
+ * 未发布时的通知，同样的原因只通知一次。stale 表示当前发布的版本由其他版本的 Aether 生成（见 curFromOtherVersion），
+ * 这时订阅暂时不可用，通知使用单独的文案。
+ */
+function alertOnce(args, st, reasons, stale) {
+  const key = hash((stale ? 'stale ' + VERSION + '\n' : '') + reasons.join('\n'));
   if (st.alerted === key) return;
   st.alerted = key;
-  notify('Aether', '配置未发布', reasons[0] + (reasons.length > 1 ? '（另有 ' + (reasons.length - 1) + ' 项）' : '') + '。各设备将继续使用当前版本。', adminUrl(args, ADMIN_HOST));
+  const why = reasons[0] + (reasons.length > 1 ? '（另有 ' + (reasons.length - 1) + ' 项）' : '');
+  if (stale) notify('Aether', '订阅暂时不可用', 'Aether 已更新到 ' + VERSION + '，但新版本未通过校验，订阅暂时不可用。原因：' + why + '。详情见管理页的「发布」。', adminUrl(args, ADMIN_HOST));
+  else notify('Aether', '配置未发布', why + '。各设备将继续使用当前版本。', adminUrl(args, ADMIN_HOST));
+}
+
+/**
+ * 订阅请求触发生成前的检查：当前 Aether 版本已在同样的配置（签名相同，见 fullSig）上生成过且未通过校验时返回那次的记录
+ * （state.versionFail），否则返回 null。配置不变时重新生成只会得到同样的结果。
+ */
+async function failedOnSameConfig() {
+  const vf = (sread(K.state) || {}).versionFail;
+  if (!vf || vf.version !== VERSION) return null;
+  return vf.sig === fullSig(await lightSig(), readSettings()) ? vf : null;
 }
 
 /**
  * 检查并按需重新生成。opts：full（忽略签名强制生成）、manual（用户手动触发，会解除回滚后的固定）、
- * forceExternal（强制重新下载外部策略组列表）、forceRulesets（强制重新下载规则集）。
- * 返回 {busy} | {skipped} | {published, changed} | {failed, reasons}；busy 时已留下待重做标记。
+ * forceExternal（强制重新下载外部策略组列表）、forceRulesets（强制重新下载规则集）、
+ * onRequest（订阅请求触发：当前版本在同样的配置上已失败过时直接返回，见 failedOnSameConfig；只生成一轮，不读写待重做标记）。
+ * 返回 {busy, queued} | {skipped} | {published, changed} | {failed, reasons}（onRequest 因此跳过时另带 skipped）。
+ * busy 时，除 onRequest 外都已留下待重做标记；
+ * queued 表示持有锁的任务会在结束前处理这个标记（持有者是订阅请求触发的生成时为 false，标记留给下一个开始的生成）。
  */
 export async function regenerate(args, why, opts = {}) {
+  if (opts.onRequest) {
+    const vf = await failedOnSameConfig();
+    if (vf) return { failed: true, reasons: vf.reasons, skipped: 'failed-on-same-config' };
+    const r = await withLock(() => regenerateOnce(args, why, opts, { sigAt: 0 }), true);
+    return r === BUSY ? { busy: true, queued: false } : r;
+  }
   const r = await withLock(async () => {
+    // 开始前已有的标记来自订阅请求触发的生成持有锁期间（或上一个任务重做次数用完），并入本轮
+    const left = sread(K.redo);
+    if (left) opts = mergeOpts(left.opts, opts);
     let res;
     for (let round = 0; ; round++) {
       swrite(K.redo, null);
@@ -166,9 +211,9 @@ export async function regenerate(args, why, opts = {}) {
   });
   if (r !== BUSY) return r;
   // 已有排队的请求时合并选项，后来的普通请求不会冲掉前面的强制下载或手动生成
-  const prev = sread(K.redo);
+  const prev = sread(K.redo), lock = sread(K.lock);
   swrite(K.redo, { at: Date.now(), why, opts: mergeOpts(prev && prev.opts, opts) });
-  return { busy: true };
+  return { busy: true, queued: !(lock && lock.onRequest) };
 }
 
 /** 合并生成选项：各项取「或」。 */
@@ -181,13 +226,24 @@ function mergeOpts(a, b) {
 /** 签名：配置与外部资源的轻量签名，加上影响生成结果的设置与 Aether 版本（升级后按新版本重新生成）。 */
 function fullSig(ls, settings) { return ls.sig + '|keys=' + (settings.exportSecrets ? 1 : 0) + '|v=' + VERSION; }
 
-/** 执行一轮生成。seen.sigAt 记下最后一次开始读取签名的时间（毫秒），用于判断之后的重做请求是否已被本轮覆盖。 */
+/**
+ * 执行一轮生成。seen.sigAt 记下最后一次开始读取签名的时间（毫秒），用于判断之后的重做请求是否已被本轮覆盖。
+ * 当前发布的版本由其他版本的 Aether 生成而本轮未能发布时，在 state.versionFail 记下当前版本号、配置签名与原因
+ * （见 failedOnSameConfig），发布成功后清除。
+ */
 async function regenerateOnce(args, why, opts, seen) {
   const st = sread(K.state) || {};
   const sig = () => { seen.sigAt = Date.now(); return lightSig(); };
+  let runSig = null;
+  const failed = reasons => {
+    const stale = curFromOtherVersion();
+    st.versionFail = stale ? { version: VERSION, sig: runSig, reasons } : null;
+    alertOnce(args, st, reasons, stale);
+  };
   try {
     let ls = await sig();
     const settings = readSettings();
+    runSig = fullSig(ls, settings);
     if (opts.manual) st.pinSig = null;
     // 回滚后配置没有变化时保持回滚的版本，不被定时任务重新生成覆盖
     if (st.pinSig && st.pinSig === fullSig(ls, settings)) return { skipped: 'pinned' };
@@ -207,7 +263,7 @@ async function regenerateOnce(args, why, opts, seen) {
     const out = pack(res, col);
     out.listen = listenHint(col.input.sections['General']);
     if (!out.userinfo) out.userinfo = subsUserinfo();
-    st.sig = fullSig(ls, settings);
+    st.sig = runSig = fullSig(ls, settings);
     st.pinSig = null;
     st.lastRunAt = now();
     st.why = why;
@@ -216,13 +272,14 @@ async function regenerateOnce(args, why, opts, seen) {
       setPending(null);
       st.lastReasons = [];
       st.lastError = null;
+      st.versionFail = null;
       if (st.alerted) { notify('Aether', '配置已恢复发布', summary(out.counts), adminUrl(args, ADMIN_HOST)); st.alerted = null; }
       if (changed) logEvent('info', '发布', '已发布：' + summary(out.counts), true);
       return { published: true, changed };
     }
     setPending(out);
     st.lastReasons = res.check.reasons;
-    alertOnce(args, st, res.check.reasons);
+    failed(res.check.reasons);
     logEvent('warn', '发布', '未通过校验，未发布：' + res.check.reasons[0] + (res.check.reasons.length > 1 ? '（另有 ' + (res.check.reasons.length - 1) + ' 项）' : ''));
     return { failed: true, reasons: res.check.reasons };
   } catch (e) {
@@ -230,7 +287,7 @@ async function regenerateOnce(args, why, opts, seen) {
     st.lastRunAt = now();
     st.lastError = msg;
     st.lastReasons = ['生成失败：' + msg];
-    alertOnce(args, st, st.lastReasons);
+    failed(st.lastReasons);
     logEvent('error', '发布', '生成失败：' + msg);
     return { failed: true, reasons: st.lastReasons };
   } finally {
@@ -238,20 +295,21 @@ async function regenerateOnce(args, why, opts, seen) {
   }
 }
 
-/** 强制发布待发布版本。返回 true | false（没有待发布版本）| 'busy'。 */
+/** 强制发布待发布版本。返回 true | false（没有待发布版本，或待发布版本由其他版本的 Aether 生成）| 'busy'。 */
 export function forcePublish() {
   return withLock(() => {
     const p = sread(K.pending);
-    if (!p) return false;
+    if (!p || p.version !== VERSION) return false;
     const cur = sread(K.cur);
     p.forced = true;
     p.checkedAt = now();
     if (cur) save(K.prev, cur);
     save(K.cur, p);
     swrite(K.pending, null);
-    writeMeta({ cur: metaOf(p), prevAt: cur ? cur.at : (loadMeta().prevAt || 0), pendingAt: 0 });
+    const m = loadMeta();
+    writeMeta({ cur: metaOf(p), prevAt: cur ? cur.at : (m.prevAt || 0), prevVersion: cur ? cur.version || '' : (m.prevVersion || ''), pendingAt: 0 });
     const st = sread(K.state) || {};
-    st.lastReasons = []; st.alerted = null;
+    st.lastReasons = []; st.alerted = null; st.versionFail = null;
     swrite(K.state, st);
     logEvent('info', '发布', '已强制发布待发布版本', true);
     return true;
@@ -259,16 +317,18 @@ export function forcePublish() {
 }
 
 /**
- * 回滚到上一版本。返回 true | false（没有上一版本）| 'busy'。
+ * 回滚到上一版本。返回 true | false（没有上一版本）| 'busy' | {error}（上一版本由其他版本的 Aether 生成，
+ * 发布内容的结构可能不同，不能由当前脚本提供）。
  * 回滚后记下当时的配置签名：配置没有变化之前，定时任务不会重新生成把回滚覆盖掉；手动「立即生成」会解除。
  */
 export function rollback() {
   return withLock(() => {
     const prev = sread(K.prev), cur = sread(K.cur);
     if (!prev) return false;
+    if (prev.version !== VERSION) return { error: '上一版本由 Aether ' + (prev.version || '未知版本') + ' 生成，无法回滚到其他版本生成的内容' };
     save(K.cur, prev);
     if (cur) save(K.prev, cur);
-    writeMeta({ cur: metaOf(prev), prevAt: cur ? cur.at : 0 });
+    writeMeta({ cur: metaOf(prev), prevAt: cur ? cur.at : 0, prevVersion: cur ? cur.version || '' : '' });
     const st = sread(K.state) || {};
     st.pinSig = st.sig || null;
     swrite(K.state, st);

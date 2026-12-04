@@ -7,10 +7,11 @@ import { K, bumpStamp, ctEq, freshStamps, hdr, now, sread, swrite } from '../run
 import { readSettings } from '../runtime/settings.js';
 import { bodyOf, targetByFile } from '../targets/registry.js';
 import { AETHER, parseRulesetId } from '../targets/common.js';
-import { RULESET_FORMATS, convertRuleset } from '../targets/rules.js';
+import { RULESET_PATH, convertRuleset } from '../targets/rules.js';
 import { LAN_RULESET } from '../surge/parse.js';
 import { decodeBase64 } from '../util/base64.js';
 import { hash } from '../util/text.js';
+import { VERSION } from '../version.js';
 
 export function parseUrl(u) {
   const m = /^(\w+):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?/.exec(String(u || ''));
@@ -72,8 +73,6 @@ export function recordFail(ip) {
   swrite(K.fails, f);
 }
 
-/** 规则集地址：rules/<格式>/<标识>[/<策略>].list，策略为 URL 安全的 Base64（Quantumult X 的规则每行都带策略）。 */
-const RULESET_PATH = new RegExp('^rules/(' + RULESET_FORMATS.join('|') + ')/([a-z0-9]+)(?:/([A-Za-z0-9_-]+))?\\.list$');
 
 /**
  * 由 Aether 转换后提供的规则集：远程规则集读取采集时保存的缓存并按客户端转换；内联规则集、LAN 与规则段取自发布内容。
@@ -105,7 +104,9 @@ function rulesetBody(rs, m) {
 }
 
 /**
- * 订阅应答。regenerate 用于尚未发布过时先生成一次。
+ * 订阅应答。regenerate 用于按需生成（都只生成一轮，见 regenerate 的 onRequest）：尚未发布过时先生成一次；发布内容由其他版本的 Aether 生成时（脚本自动更新后），
+ * 结构可能不同，先按当前版本完整重新生成再应答；未能发布时返回 503，客户端稍后重试。
+ * 未能发布包括：其他任务持有锁、未通过校验、出错，以及当前版本在同样的配置上已经失败过（这时跳过生成，等配置变化或定时任务、事件重试）。
  * 令牌错误时只有路径不是订阅文件或规则集地址的请求计入失败次数：更换令牌后，已导入旧地址的客户端会集中请求大量旧规则集地址，
  * 计入会让这些设备所在的来源被限速，连新地址也无法拉取。
  */
@@ -126,6 +127,11 @@ export async function serveSub(args, req, u, regenerate) {
   if (method !== 'GET' && method !== 'HEAD') return respond(405, 'Method Not Allowed', { 'Content-Type': 'text/plain', Allow: 'GET, HEAD' });
   const base = subBase(args, settings.token);
   let cur = sread(K.cur);
+  if (cur && cur.version !== VERSION) {
+    try { await regenerate(args, 'version-changed', { full: true, onRequest: true }); } catch (e) { console.log('Aether 重新生成出错：' + ((e && e.stack) || e)); }
+    cur = sread(K.cur);
+    if (!cur || cur.version !== VERSION) return respond(503, '正在更新，请稍后重试', { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
+  }
   if (rm) {
     const r = cur && rulesetBody(cur.rs, rm);
     if (!r) return respond(404, 'Not Found', { 'Content-Type': 'text/plain' });
@@ -135,7 +141,7 @@ export async function serveSub(args, req, u, regenerate) {
     if (String(hdr(h, 'if-none-match') || '') === headers.ETag) return respond(304, '', headers);
     return respond(200, method === 'HEAD' ? '' : r.body, headers);
   }
-  if (!cur) { await regenerate(args, 'first-request'); cur = sread(K.cur); }
+  if (!cur) { await regenerate(args, 'first-request', { onRequest: true }); cur = sread(K.cur); }
   if (!cur) return respond(503, '配置尚未生成，请稍后重试', { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
   const body = bodyOf(target.id, cur, { url: base + target.file }).split(AETHER).join(base);
   // 正文完全由发布内容（cur.hash）、目标类型与订阅地址决定

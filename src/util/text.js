@@ -35,15 +35,23 @@ export function unq(s) {
 /** 加双引号，并转义其中的 \ 与 "（unq 的逆操作）。 */
 export function quote(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 
-/** 需要时给 Surge 的值加引号。控制字符（换行等）无法写在一行定义里，替换为空格。 */
+/**
+ * 写进配置的名称与值中不保留的字符：C0 控制字符（含制表符）、DEL、C1 控制字符，以及 Unicode 行分隔符与段分隔符
+ * （部分客户端按换行处理）。lineSafe 把它们换成空格；q、qName、proxyNameForLine、namer 与节点名的规范化都经过它，
+ * 写出的名称不含这些字符。
+ */
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+export const lineSafe = s => String(s).replace(UNSAFE_CHARS, ' ');
+
+/** 需要时给 Surge 的值加引号；先经过 lineSafe。 */
 export function q(s) {
-  s = String(s).replace(/[\u0000-\u001f\u007f]/g, ' ');
+  s = lineSafe(s);
   return /^[A-Za-z0-9_.:\/@+\-*?=]+$/.test(s) ? s : quote(s);
 }
 
-/** 策略名在策略组成员里的写法：只有简单名称不加引号。 */
+/** 策略名在策略组成员里的写法：先经过 lineSafe，只有简单名称不加引号。 */
 export function qName(s) {
-  s = String(s);
+  s = lineSafe(s);
   return /^[A-Za-z0-9_\-.]+$/.test(s) ? s : quote(s);
 }
 
@@ -52,6 +60,8 @@ export function isComment(line) {
   return t === '' || t[0] === '#' || t.startsWith('//') || t[0] === ';';
 }
 export function lines(text) { return String(text || '').split(/\r?\n/); }
+/** 回读检查拦截的控制字符：会截断或拆开一行的 CR、制表符以外的 C0 控制字符与 DEL。 */
+export const CONTROL_CHAR = /[\u0000-\u0008\u000a-\u001f\u007f]/;
 export function bool(v) { return /^(true|1|on|yes)$/i.test(String(v).trim()); }
 export function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 

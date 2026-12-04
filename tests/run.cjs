@@ -197,6 +197,24 @@
   const res4 = A.generate({ sections: sections2, resolvedGroups: Object.assign({}, resolved, { HK: R(['AP | 不存在的节点']) }), externalLists: { Airport: { text: ext } }, rulesets });
   ok(!res4.check.ok && res4.check.reasons.some(x => /缺少定义/.test(x)), '自检拦住找不到定义的成员');
 
+  // 规则集转换：样例中的规则集（含内联规则集与 LAN）按 /rules/<格式>/ 的每种格式转换，逐行按该格式读回
+  {
+    const srcs = Object.keys(rulesets).map(u => ({ name: u, text: rulesets[u].text, domainSet: /\.txt$/.test(u) }))
+      .concat({ name: 'MyInline', text: sections['Ruleset MyInline'], domainSet: false }, { name: 'LAN', text: A.LAN_RULESET, domainSet: false });
+    const resolve = u => rulesets[u] ? rulesets[u].text : null;
+    A.RULESET_FORMATS.forEach(fmt => {
+      const bad = [];
+      let rows = 0;
+      srcs.forEach(src => {
+        const conv = A.convertRuleset(fmt, src, { resolve, policy: 'Proxies' });
+        // Surfboard 与 Shadowrocket 原样使用 DOMAIN-SET，每行一个域名
+        const domainList = src.domainSet && /^(surfboard|shadowrocket)$/.test(fmt);
+        conv.lines.forEach(l => { rows++; const e = A.rulesetRowError(fmt, l, domainList); if (e) bad.push(src.name + '：' + l + '（' + e + '）'); });
+      });
+      ok(rows > 0 && !bad.length, '规则集转换为 ' + fmt + ' 后逐行可读回：' + bad.slice(0, 3).join('；'));
+    });
+  }
+
   // 报告不含敏感信息
   const rep = JSON.stringify(res.model.report);
   ok(res.model.report.rules.some(x => x.target === 'clash' && /^RULE-SET,https:\/\/rules\.example\.com\/…/.test(x.item)), '内容不可用的带密钥规则集写进报告');

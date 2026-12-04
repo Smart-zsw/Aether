@@ -10,7 +10,9 @@ import * as publish from './export/publish.js';
 import * as otp from './auth/otp.js';
 import { parseSubscription } from './nodes/parse/index.js';
 import { surgeProxyToNode } from './nodes/parse/surge.js';
+import * as rules from './targets/rules.js';
+import { VERSION } from './version.js';
 
 export function api(extra) {
-  return Object.assign({ parseSubscription, surgeProxyToNode }, parse, registry, clashNodes, generate, env, args, subs, publish, otp, extra);
+  return Object.assign({ parseSubscription, surgeProxyToNode, VERSION }, parse, registry, clashNodes, rules, generate, env, args, subs, publish, otp, extra);
 }

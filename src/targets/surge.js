@@ -1,12 +1,13 @@
 /**
- * Surge 托管配置（供其他 Surge 设备订阅，含 iPhone）。节点、策略组与规则沿用本机写法，
- * 去掉 iOS 不支持或与本机绑定的内容，以及引用了不导出策略的部分。
+ * Surge 托管配置（供其他 Surge 设备订阅，含 iPhone）。节点、策略组与规则沿用本机写法（原样输出的行也经过 lineSafe，
+ * 与名称的写法一致），去掉 iOS 不支持或与本机绑定的内容，以及引用了不导出策略的部分。
  */
-import { builtinName, getParam, parseGroupLine, proxyNameForLine, proxyToLine, splitSections } from '../surge/parse.js';
-import { isComment, lines, q, qName } from '../util/text.js';
+import { builtinName, getParam, proxyNameForLine, proxyToLine } from '../surge/parse.js';
+import { lineSafe, lines, q, qName } from '../util/text.js';
 import { REASON } from './reason.js';
+import { checkSurgeFormat, surgePolicyOk } from './readback.js';
 import {
-  PROXY_DROP_FOR_IOS, checkSurgeFormat, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup,
+  PROXY_DROP_FOR_IOS, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup,
   passthroughSections, shortRule,
 } from './common.js';
 
@@ -53,7 +54,7 @@ export function buildSurge(model, opts = {}) {
   for (const r of model.rules) {
     const bad = ruleUsesMissing(r, okPolicy, model);
     if (bad) { model.report.rules.push({ item: shortRule(r), target: ID, reason: bad }); continue; }
-    ruleLines.push(r.raw);
+    ruleLines.push(lineSafe(r.raw));
     walk(r);
   }
   // 按导出结果补 FINAL：原配置的 FINAL 指向不导出的策略而被跳过时也要补上
@@ -85,13 +86,15 @@ export function buildSurge(model, opts = {}) {
   return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: used.size };
 }
 
-/** 发布前检查：在 checkSurgeFormat 之外，[Proxy Group] 能读回全部策略组。 */
-export function check(out) {
-  const reasons = checkSurgeFormat(out);
-  const groups = lines(splitSections(out.text)['Proxy Group']).filter(l => !isComment(l)).map(parseGroupLine).filter(Boolean).length;
-  if (groups !== out.groupCount) reasons.push('回读校验失败：策略组数不一致');
-  return reasons;
-}
+/** Surge 的策略组类型（含旧式 ssid 组）。 */
+const GROUP_TYPES = new Set(['select', 'url-test', 'fallback', 'load-balance', 'smart', 'subnet', 'ssid']);
+
+/**
+ * 发布前检查，见 checkSurgeFormat。规则沿用本机配置的原文，rules.js 中没有 Surge 的规则能力表，不检查规则类型；
+ * 规则集可以是 LAN、SYSTEM 与配置中的内联规则集，不引用 Aether 规则集地址。
+ */
+export const check = out => checkSurgeFormat(out, { builtins: [], policyOk: surgePolicyOk, upstream: 'underlying-proxy', groupTypes: GROUP_TYPES,
+  ruleOk: null, rulesetFmts: [], localSets: true });
 
 /** [General]：只保留 iPhone 也适用的项；旧写法 doh-server 在没有 encrypted-dns-server 时改写为后者。 */
 function generalLines(model) {
@@ -110,10 +113,10 @@ const SUBNET_POLICY_PARAMS = new Set(['default', 'underlying-proxy']);
 
 /**
  * subnet / ssid 策略组：引用的策略（默认策略、前置代理与各条件的策略）都在导出范围内时原样输出；
- * 否则去掉指向不导出策略的条件与前置代理，不可用的默认策略换成 REJECT，并写进报告。
+ * 否则改写：去掉指向不导出策略的条件与前置代理，不可用的默认策略换成 REJECT，并写进报告；条件键按 proxyNameForLine 加引号。
  */
 function subnetGroupLine(model, g, okPolicy) {
-  if (g.params.every(([k, v]) => !SUBNET_POLICY_PARAMS.has(k) || okPolicy(v)) && g.subnet.every(([, v]) => okPolicy(v))) return g.raw;
+  if (g.params.every(([k, v]) => !SUBNET_POLICY_PARAMS.has(k) || okPolicy(v)) && g.subnet.every(([, v]) => okPolicy(v))) return lineSafe(g.raw);
   const rep = model.report;
   const parts = [g.type];
   for (const [k, v] of g.params) {
@@ -123,7 +126,7 @@ function subnetGroupLine(model, g, okPolicy) {
   }
   for (const [k, v] of g.subnet) {
     if (!okPolicy(v)) { rep.groups.push({ item: g.name, target: ID, reason: REASON.subnetCondition(k) }); continue; }
-    parts.push(k + '=' + qName(v));
+    parts.push(proxyNameForLine(k) + '=' + qName(v));
   }
   return proxyNameForLine(g.name) + ' = ' + parts.join(', ');
 }

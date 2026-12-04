@@ -1,4 +1,4 @@
-import { hasOwn, isComment, lines, q, quote, splitTop, unq } from '../util/text.js';
+import { hasOwn, isComment, lineSafe, lines, q, quote, splitTop, unq } from '../util/text.js';
 
 // ───────────────────────────── Surge 配置解析 ─────────────────────────────
 
@@ -108,8 +108,12 @@ export function proxyToLine(p) {
   for (const [k, v] of p.params) parts.push(k + '=' + q(v));
   return proxyNameForLine(p.name) + ' = ' + parts.join(', ');
 }
-/** 名称在行首的写法：含 = , " 、首尾空白，或会被当成注释（与读取时的 isComment 一致）时加引号，否则整行会被误读。 */
+/**
+ * 名称在行首（以及 subnet 组条件键）的写法：先经过 lineSafe；含 = , " 、首尾空白，或会被当成注释（与读取时的 isComment 一致）时加引号，
+ * 否则整行会被误读。
+ */
 export function proxyNameForLine(n) {
+  n = lineSafe(n);
   return /[=,"]/.test(n) || n !== n.trim() || isComment(n) ? quote(n) : n;
 }
 
@@ -118,28 +122,31 @@ const GROUP_PARAM_KEYS = new Set(['policy-path', 'update-interval', 'policy-rege
   'external-policy-modifier', 'external-policy-name-prefix', 'interval', 'tolerance', 'timeout', 'evaluate-before-use', 'persistent',
   'policy-priority', 'hidden', 'no-alert', 'icon-url', 'category', 'underlying-proxy', 'url', 'max-timeout', 'default']);
 
-/** 解析一行 [Proxy Group]。 */
+/**
+ * 解析一行 [Proxy Group]。「键 = 值」的键可以用双引号包裹（写法同 splitNameLine，如 subnet 组的 "SSID:My Home" = DIRECT），
+ * 整段都是引号字符串时为成员。subnet / ssid 组中参数名以外的键都是条件，存入 g.subnet（键已去掉引号）；
+ * 其他策略组中，参数名与不带引号的小写键为参数，其余为成员。
+ */
 export function parseGroupLine(line) {
   const nl = splitNameLine(line);
   if (!nl) return null;
   const name = nl.name;
   const toks = splitTop(nl.body);
   const type = (toks[0] || '').toLowerCase().trim();
+  const subnet = type === 'subnet' || type === 'ssid';
   const g = { name, type, members: [], params: [], subnet: [], raw: line.trim() };
   for (let k = 1; k < toks.length; k++) {
     const t = toks[k];
     if (!t) continue;
-    if (t[0] === '"') { g.members.push(unq(t)); continue; }
-    const e = t.indexOf('=');
-    if (e > 0) {
-      const key = t.slice(0, e).trim();
-      const lk = key.toLowerCase();
-      if (type === 'subnet' || type === 'ssid') {
-        if (GROUP_PARAM_KEYS.has(lk)) g.params.push([lk, unq(t.slice(e + 1))]);
-        else g.subnet.push([key, unq(t.slice(e + 1))]);
+    const kv = t.includes('=') ? splitNameLine(t) : null;
+    if (kv && kv.name) {
+      const quoted = t[0] === '"', lk = kv.name.toLowerCase(), v = unq(kv.body);
+      if (subnet) {
+        if (GROUP_PARAM_KEYS.has(lk)) g.params.push([lk, v]);
+        else g.subnet.push([kv.name, v]);
         continue;
       }
-      if (GROUP_PARAM_KEYS.has(lk) || /^[a-z][a-z0-9-]*$/.test(key)) { g.params.push([lk, unq(t.slice(e + 1))]); continue; }
+      if (GROUP_PARAM_KEYS.has(lk) || (!quoted && /^[a-z][a-z0-9-]*$/.test(kv.name))) { g.params.push([lk, v]); continue; }
     }
     g.members.push(unq(t));
   }

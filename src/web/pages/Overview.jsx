@@ -66,6 +66,7 @@ export function Overview() {
         const [pubKind, pubText] = PUBLISH_STATE[d.publish.state];
         return (
           <>
+            {d.moduleOutdated && <Notice kind="warn"><b>Aether 模块需要更新</b>：在 Surge 的「模块」中更新 Aether，之后脚本会继续自动更新。</Notice>}
             {d.alerts.length > 0 && (
               <div class="panel alert-list" role="list" aria-label="需要处理">
                 {d.alerts.map((a, i) => (

@@ -1,8 +1,8 @@
 /** Shadowrocket 配置：能力表、节点参数改写与 [General] 写法，生成过程见 surge-dialect.js。 */
 import { kvGet } from '../surge/parse.js';
 import { REASON } from './reason.js';
-import { checkSurgeFormat, dnsServers, encryptedDns, ipv6On, tunExcluded } from './common.js';
-import { buildSurgeDialect } from './surge-dialect.js';
+import { dnsServers, encryptedDns, ipv6On, tunExcluded } from './common.js';
+import { buildSurgeDialect, checkSurgeDialect } from './surge-dialect.js';
 
 const ID = 'shadowrocket';
 
@@ -38,8 +38,8 @@ const C = {
 
 export function buildShadowrocket(model, opts) { return buildSurgeDialect(C, model, opts); }
 
-/** 发布前检查，见 checkSurgeFormat。 */
-export const check = checkSurgeFormat;
+/** 发布前检查，见 checkSurgeDialect。 */
+export const check = out => checkSurgeDialect(C, out);
 
 /**
  * Shadowrocket 的 [Proxy] 只认一部分 Surge 参数名，以下按在 Shadowrocket 2.2.93 中导入后读取节点 JSON 的实测结果改写：

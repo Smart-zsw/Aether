@@ -4,6 +4,7 @@
  */
 import { K, loadEvents, now, sread, surgeInfo } from '../runtime/env.js';
 import { publicAdminPath, readSettings } from '../runtime/settings.js';
+import { moduleOutdated } from '../runtime/args.js';
 import { TARGETS } from '../targets/registry.js';
 import { publicOrigin, subBase } from '../http/serve.js';
 import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, managedIndex, REFRESH_INTERVAL } from '../subscriptions/index.js';
@@ -27,12 +28,16 @@ function publicAdminUrl(args) {
   return path && args.host ? publicOrigin(args) + path : '';
 }
 
-/** 发布状态：ok、failing（最新更改未通过校验）、busy（正在生成）、none（尚未发布）。cur 为发布元数据里的当前版本。 */
+/**
+ * 发布状态：ok、failing（最新更改未通过校验）、busy（正在生成）、none（尚未发布）。cur 为发布元数据里的当前版本。
+ * stale 为当前 Aether 版本号：当前发布的版本由其他版本的 Aether 生成、当前版本又未能发布时（订阅暂时不可用），否则为空。
+ */
 function publishState(cur) {
   const st = sread(K.state) || {}, lock = sread(K.lock);
   const reasons = st.lastReasons || [];
   const state = lock && now() - lock.at < LOCK_TTL ? 'busy' : !cur ? 'none' : reasons.length ? 'failing' : 'ok';
-  return { state, at: cur ? cur.at : 0, reasons, lastRunAt: st.lastRunAt || 0, why: st.why || '' };
+  const stale = cur && cur.version !== VERSION && reasons.length ? VERSION : '';
+  return { state, at: cur ? cur.at : 0, reasons, stale, lastRunAt: st.lastRunAt || 0, why: st.why || '' };
 }
 
 /**
@@ -54,7 +59,8 @@ function subSummary(s, infoKey, mix) {
 
 function alerts(subs, pub, ss) {
   const out = [];
-  if (pub.state === 'failing') out.push({ level: 'bad', text: '最新更改未通过校验，客户端仍在使用上一版本', to: '/publish' });
+  if (pub.stale) out.push({ level: 'bad', text: 'Aether 已更新到 ' + pub.stale + '，但新版本未通过校验，订阅暂时不可用', to: '/publish' });
+  else if (pub.state === 'failing') out.push({ level: 'bad', text: '最新更改未通过校验，客户端仍在使用上一版本', to: '/publish' });
   if (ss.error) out.push({ level: 'bad', text: '节点写入 Surge 配置失败：' + ss.error, to: '/subscriptions' });
   for (const s of subs) {
     if (!s.enabled) continue;
@@ -106,7 +112,7 @@ export function overviewView(args) {
     surge: surgeInfo(), rules: (settings.globalOps || []).length + subs.reduce((a, s) => a + s.ops, 0),
     subs, targets: targetsInfo(args, settings, cur),
     pipeline: { globalOps: (settings.globalOps || []).filter(o => !o.disabled).length, written: ss.count || 0, skipped: (ss.skipped || []).length, syncedAt: ss.at || 0, error: ss.error || '' },
-    publish: pub, alerts: alerts(subs, pub, ss), host: args.host, nextDailyAt: nextDailyAt(),
+    publish: pub, alerts: alerts(subs, pub, ss), host: args.host, nextDailyAt: nextDailyAt(), moduleOutdated: moduleOutdated(args),
   };
 }
 
@@ -136,12 +142,14 @@ export function clientsView(args) {
   return { host: args.host, targets: targetsInfo(args, settings, loadMeta().cur) };
 }
 
+/** 发布页数据。prevOther：上一版本由其他版本的 Aether 生成（这时无法回滚），prevVersion 为生成它的版本号（未记录时为空）。 */
 export function publishView() {
   const meta = loadMeta(), cur = meta.cur;
   const pub = publishState(cur);
   return Object.assign(pub, {
     titles: clientTitles(), forced: !!(cur && cur.forced), counts: cur ? cur.counts : null,
     externalCount: cur ? cur.externalCount || 0 : 0, prevAt: meta.prevAt || 0, pendingAt: meta.pendingAt || 0,
+    prevOther: !!meta.prevAt && meta.prevVersion !== VERSION, prevVersion: meta.prevVersion || '',
     hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.collectWarn) || []),
     report: (cur && cur.report) || null,
   });

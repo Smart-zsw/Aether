@@ -5,7 +5,8 @@
  *   event：engine-started 时补更其中已到期的订阅；engine-started 与 profile-reloaded 都按需重新导出
  */
 import { ADMIN_HOST, K, hdr, notify, randomToken, sread, swrite } from './runtime/env.js';
-import { parseArgs } from './runtime/args.js';
+import { adminUrl, moduleOutdated, parseArgs } from './runtime/args.js';
+import { VERSION } from './version.js';
 import { ensureToken, publicAdminPath } from './runtime/settings.js';
 import { regenerate } from './export/publish.js';
 import { refreshSubs, isAutoUpdate, isDue, initDefaults } from './subscriptions/index.js';
@@ -42,6 +43,17 @@ function remindAdminKey(args) {
     '在 Surge 的「模块」中编辑 Aether 的参数 admin_key，设置后即可打开管理页。可以直接使用这个随机密钥：' + randomToken(24));
 }
 
+/**
+ * 模块文件过旧（见 moduleOutdated）时通知用户更新模块；每个脚本版本只通知一次。已通知的版本号单独存放（K.moduleNotice），
+ * 不放在生成任务结束时整体写回的 state 中，以免被同时运行的生成任务覆盖而重复通知。
+ */
+function remindModule(args) {
+  if (!moduleOutdated(args)) return;
+  if (sread(K.moduleNotice) === VERSION) return;
+  swrite(K.moduleNotice, VERSION);
+  notify('Aether 模块需要更新', '', '在 Surge 的「模块」中更新 Aether，之后脚本会继续自动更新', adminUrl(args, ADMIN_HOST));
+}
+
 export async function main() {
   const args = parseArgs(typeof $argument === 'string' ? $argument : '');
   ensureToken(args);
@@ -54,6 +66,7 @@ export async function main() {
     });
   }
   remindAdminKey(args);
+  remindModule(args);
   const why = type === 'event' ? ((typeof $event !== 'undefined' && $event && $event.name) || 'event') : (type || 'manual');
   try {
     if (why === 'cron' || why === 'manually') {

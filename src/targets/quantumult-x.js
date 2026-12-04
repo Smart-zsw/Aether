@@ -10,8 +10,11 @@ import { bool, splitTop, unq } from '../util/text.js';
 import { encodeBase64 } from '../util/base64.js';
 import { compileRegex } from '../nodes/ops/regex.js';
 import { nodeToQuantumultX } from '../nodes/produce/quantumult-x.js';
-import { convertRuleset, hasNr, quantumultXLine, quantumultXPairs } from './rules.js';
-import { fileOf } from './registry.js';
+import { parseQuantumultXLine } from '../nodes/parse/quantumult-x.js';
+import { normalizeNode } from '../nodes/model.js';
+import { convertRuleset, hasNr, parseQuantumultXRule, quantumultXLine, quantumultXPairs } from './rules.js';
+import { TARGETS, fileOf } from './registry.js';
+import { UNREADABLE, checkRuleset, controlChars, eachLine, isRemoteUrl, issues, lineNo, nameTable, quantumultXRowPolicy } from './readback.js';
 import { REASON } from './reason.js';
 import {
   AETHER, claimNames, convertNode, dnsServers, eachRule, encryptedDnsBy, exportNodes, fixName, groupPolicies, groupTiming, headerComment,
@@ -94,7 +97,7 @@ function groupLines(model, exported, needGroups, names, policy) {
     if (isSubnetGroup(g)) {
       reportGroup(model, g, ID, 'ssid');
       const def = subnetDefault(model, g, policy, ID, 'reject');
-      const keyOf = c => c.cellular ? 'cellular' : c.ssid && !/[,:]/.test(c.ssid) ? c.ssid : null;
+      const keyOf = c => c.cellular ? 'cellular' : c.ssid && !/[,:=]/.test(c.ssid) && c.ssid === c.ssid.trim() ? c.ssid : null;
       const entries = subnetEntries(model, g, policy, ID, keyOf);
       const cell = entries.filter(([k]) => k === 'cellular').map(([, v]) => v).pop() || def;
       const ssids = entries.filter(([k]) => k !== 'cellular').map(([k, v]) => k + ':' + v);
@@ -217,5 +220,91 @@ function hostDnsLines(model) {
   return out;
 }
 
-/** 发布前检查：[filter_local] 有 final。 */
-export const check = out => /^final, /m.test(out.text) ? [] : ['缺少 final 规则'];
+const GROUP_TYPES = new Set(['static', 'available', 'round-robin', 'dest-hash', 'url-latency-benchmark', 'ssid']);
+const fields = ln => ln.split(',').map(x => x.trim());
+const kvOf = f => Object.fromEntries(f.map(x => [x.slice(0, x.indexOf('=')).trim(), x.slice(x.indexOf('=') + 1).trim()]));
+
+/** 节点行的回读：能按 Quantumult X 写法解析为节点时返回标签（tag，写在行尾），否则返回 null。 */
+function nodeTag(ln) {
+  const i = ln.lastIndexOf(', tag=');
+  try { if (i < 0) return null; normalizeNode(parseQuantumultXLine(ln)); } catch (e) { return null; }
+  return ln.slice(i + 6).trim();
+}
+
+/** 节点资源的回读：每一行都须能读回（见 nodeTag），标签登记到名称表。行号按资源自身计。返回节点数。 */
+function readNodes(text, names, bad, title) {
+  let n = 0;
+  controlChars(text, bad, title);
+  eachLine(text, (sec, ln, no) => {
+    const tag = nodeTag(ln);
+    if (tag === null) { bad.add(title + UNREADABLE, lineNo(no)); return; }
+    n++;
+    names.define(tag);
+  });
+  return n;
+}
+
+/**
+ * 发布前检查：[server_remote] 列出的节点资源与 [server_local] 逐行读回，节点数与生成时一致；[policy] 各组的成员为已定义的节点、策略组或内置策略
+ * （server-tag-regex 的组按名称匹配，不检查成员）；[filter_local] 的规则与 [filter_remote] 中由 Aether 提供的规则按 parseQuantumultXRule 读回，
+ * 这些规则的策略与 force-policy 须已定义；规则资源的地址见 checkRuleset；有 final。
+ */
+export function check(out) {
+  const bad = issues();
+  controlChars(out.text, bad);
+  const names = nameTable(RESERVED);
+  const resources = new Map(TARGETS.filter(t => t.aux === ID).map(t => [AETHER + t.file, t]));
+  let nodes = 0, groups = 0, final = false;
+  eachLine(out.text, (sec, ln, no) => {
+    const unreadable = () => bad.add(UNREADABLE, lineNo(no));
+    const f = fields(ln);
+    if (sec === 'server_remote') {
+      const t = resources.get(f[0]);
+      if (t) nodes += readNodes((out.extra || {})[t.id] || '', names, bad, '节点资源「' + t.file.split('/').pop() + '」');
+      else if (!isRemoteUrl(f[0])) bad.add('有无效的资源地址', lineNo(no));
+    } else if (sec === 'server_local') {
+      const tag = nodeTag(ln);
+      if (tag === null) { unreadable(); return; }
+      nodes++;
+      names.define(tag);
+    } else if (sec === 'policy') {
+      const e = ln.indexOf('=');
+      const type = e > 0 ? ln.slice(0, e).trim() : '';
+      const g = fields(ln.slice(e + 1));
+      if (!GROUP_TYPES.has(type) || !g[0]) { unreadable(); return; }
+      groups++;
+      names.define(g[0]);
+      if (g.some(x => /^server-tag-regex\s*=/.test(x))) return;
+      const members = g.slice(1).filter(x => !x.includes('='));
+      if (type === 'ssid') {
+        // 蜂窝网络策略、默认策略，之后为「SSID:策略」（SSID 中没有冒号）
+        if (members.length < 2) { unreadable(); return; }
+        members.forEach((x, k) => names.ref(k < 2 ? x : x.slice(x.indexOf(':') + 1)));
+        return;
+      }
+      if (!members.length || members.some(x => !x)) { unreadable(); return; }
+      members.forEach(names.ref);
+    } else if (sec === 'filter_local') {
+      if (f[0] === 'final') {
+        if (f.length !== 2 || !f[1]) { unreadable(); return; }
+        final = true;
+        names.ref(f[1]);
+        return;
+      }
+      const r = parseQuantumultXRule(ln);
+      if (!r) { bad.add('使用了不支持的规则', lineNo(no) + '（' + f[0] + '）'); return; }
+      names.ref(r.policy);
+    } else if (sec === 'filter_remote') {
+      if (f.slice(1).some(x => x.indexOf('=') <= 0)) { unreadable(); return; }
+      const kv = kvOf(f.slice(1));
+      if (kv['force-policy']) names.ref(kv['force-policy']);
+      if (f[0] !== 'FILTER_LAN') checkRuleset(f[0], [ID], out.rs, bad, no, row => names.ref(quantumultXRowPolicy(row)));
+    }
+  });
+  names.report(bad);
+  const reasons = bad.list();
+  if (nodes !== out.nodeCount) reasons.push('回读校验失败：节点数不一致');
+  if (groups !== out.groupCount) reasons.push('回读校验失败：策略组数不一致');
+  if (!final) reasons.push('缺少 final 规则');
+  return reasons;
+}

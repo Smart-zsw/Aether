@@ -29,7 +29,7 @@
 
   // ── 替身环境 ──
   const ADMIN = 'AdminKey0123456789abcdef';
-  const ARGS = 'host=aether.example.com&port=8443&admin=' + ADMIN;
+  const ARGS = 'host=aether.example.com&port=8443&admin=' + ADMIN + '&module=1';
   const AIRPORT = 'https://nebula.example.com/sub?token=SECRET';
   const RULES_NETFLIX = 'https://raw.githubusercontent.com/example/surge-rules/release/geosite/netflix.list';
   const S = A.splitSections(readText('tests/fixtures/sample.conf'));
@@ -304,13 +304,61 @@
     async () => {
       // 生成锁与待重做
       env.store['aether.lock'] = JSON.stringify({ at: Math.floor(Date.now() / 1000), id: 'x' });
-      eq(await A.regenerate(A.parseArgs(ARGS), 'cron', { full: true }), { busy: true }, '锁被占用时不重复生成');
+      eq(await A.regenerate(A.parseArgs(ARGS), 'cron', { full: true }), { busy: true, queued: true }, '锁被占用时不重复生成');
       ok(!!JSON.parse(env.store['aether.redo'] || 'null'), '拿不到锁时留下待重做标记');
       eq((await act('rollback')).message, '正在生成，请稍后再试', '生成任务进行中时不能回滚');
       delete env.store['aether.lock'];
       await A.regenerate(A.parseArgs(ARGS), 'cron', {});
       ok(!JSON.parse(env.store['aether.redo'] || 'null'), '待重做标记在生成后清除');
       eq(await A.regenerate(A.parseArgs(ARGS), 'cron', {}), { skipped: 'unchanged' }, '没有变化时跳过');
+    },
+    async () => {
+      // 脚本换版本后的首个订阅请求：发布内容由旧版本生成、结构不同，先按当前版本重新生成再应答
+      const version = A.VERSION;
+      const old = cur();
+      Object.assign(old, { version: '0.0.1', hash: '0', body: { 'surge-old': 'old' } });
+      env.store['aether.current'] = JSON.stringify(old);
+      const r = (await request(SUBURL() + 'surge/Aether.conf')).response;
+      ok(r.status === 200 && r.body.includes('由 Aether ' + version + ' 根据') && cur().version === version && !!cur().body.surge, '换版本后首个订阅请求先按当前版本重新生成，再应答：' + r.status);
+    },
+    async () => {
+      // 换版本后新版本未通过校验：订阅应答 503；配置没变时后续请求跳过生成，配置变化后照常重试
+      const G = globalThis, api0 = G.$httpAPI, post0 = G.$notification.post;
+      let reads = 0;
+      const notes = [];
+      G.$httpAPI = (method, path, body, cb) => { if (path === '/v1/profiles/section' && method === 'GET') reads++; return api0(method, path, body, cb); };
+      G.$notification.post = (title, sub, body) => notes.push(sub + '：' + body);
+      const old = cur();
+      Object.assign(old, { version: '0.0.1', hash: '0' });
+      env.store['aether.current'] = JSON.stringify(old);
+      const meta = JSON.parse(env.store['aether.current.meta']);
+      meta.cur.version = '0.0.1';
+      env.store['aether.current.meta'] = JSON.stringify(meta);
+      const groups0 = env.sections['Proxy Group'], rules0 = env.sections.Rule;
+      env.sections['Proxy Group'] = groups0 + '\nGhosty = select, NoSuchNode';
+      env.sections.Rule = 'DOMAIN,ghost.example.com,Ghosty\n' + rules0;
+      const url = SUBURL() + 'surge/Aether.conf';
+      try {
+        eq((await request(url)).response.status, 503, '换版本后新版本未通过校验时应答 503');
+        ok(reads > 0 && notes.some(n => n.includes('Aether 已更新到 ' + A.VERSION + '，但新版本未通过校验，订阅暂时不可用')), '通知说明订阅暂时不可用：' + JSON.stringify(notes));
+        ok((await api('publish')).data.stale === A.VERSION, '发布页能看到新版本未通过校验、订阅暂时不可用');
+        reads = 0;
+        eq((await request(url)).response.status, 503, '配置没变时仍应答 503');
+        eq(reads, 0, '配置没变时跳过重新生成');
+        env.store['aether.lock'] = JSON.stringify({ at: Math.floor(Date.now() / 1000), id: 'x' });
+        env.sections.Rule = rules0;
+        eq((await request(url)).response.status, 503, '其他任务持有锁时应答 503');
+        ok(!JSON.parse(env.store['aether.redo'] || 'null'), '订阅请求拿不到锁时不留待重做标记');
+        delete env.store['aether.lock'];
+        env.sections['Proxy Group'] = groups0;
+        eq((await request(url)).response.status, 200, '配置变化后重新生成并发布');
+        ok(!JSON.parse(env.store['aether.state']).versionFail && !(await api('publish')).data.stale, '发布后清除未通过记录');
+      } finally {
+        G.$httpAPI = api0;
+        G.$notification.post = post0;
+        env.sections['Proxy Group'] = groups0;
+        env.sections.Rule = rules0;
+      }
     },
   ];
 

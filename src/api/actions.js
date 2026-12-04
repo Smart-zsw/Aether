@@ -301,7 +301,7 @@ const ACTIONS = {
   },
   async regen(args) {
     const x = await regenerate(args, 'manual', { full: true, manual: true });
-    if (x.busy) return { ok: true, message: '已有生成任务在执行，结束后会自动再生成一次' };
+    if (x.busy) return { ok: x.queued, message: x.queued ? '已有生成任务在执行，结束后会自动再生成一次' : '订阅请求触发的生成正在执行，请稍后再试' };
     return { ok: !x.failed, message: x.failed ? '未通过校验，未发布' : '已重新生成' };
   },
   async refresh(args) {
@@ -317,13 +317,14 @@ const ACTIONS = {
   async rollback() {
     const r = await rollback();
     if (r === 'busy') return { ok: false, message: '正在生成，请稍后再试' };
+    if (r && r.error) return { ok: false, message: r.error };
     return r ? { ok: true, message: '已回滚到上一版本，配置有变化或手动生成之前会保持这个版本' } : { ok: false, message: '没有可回滚的版本' };
   },
 };
 
-/** 重新生成结果的补充说明：正在生成时已排队，未通过校验时说明未发布。 */
+/** 重新生成结果的补充说明：正在生成时已排队（见 regenerate 的 queued），未通过校验时说明未发布。 */
 function regenNote(x) {
-  if (x.busy) return '，正在进行的生成结束后会按新设置再生成一次';
+  if (x.busy) return x.queued ? '，正在进行的生成结束后会按新设置再生成一次' : '，订阅请求触发的生成正在执行，请稍后在「发布」页重新生成使新设置生效';
   if (x.failed) return '，但重新生成未通过校验';
   return '';
 }

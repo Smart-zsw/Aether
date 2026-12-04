@@ -3,8 +3,8 @@
  * [General] 的常用取值，以及 [Host]、重写与脚本等段的通用处理。报告文案见 reason.js。
  */
 import { getGP, groupMembers, computeClosure, pruneByUpstream } from '../surge/model.js';
-import { ALIAS_TYPES, LAN_RULESET, builtinName, getParam, kvGet, parseKV, parseProxyLine, splitSections } from '../surge/parse.js';
-import { bool, hasOwn, hash, isComment, lines, maskUrl, splitTop, unq } from '../util/text.js';
+import { ALIAS_TYPES, LAN_RULESET, builtinName, getParam, kvGet, parseKV } from '../surge/parse.js';
+import { bool, hasOwn, hash, isComment, lineSafe, lines, maskUrl, splitTop, unq } from '../util/text.js';
 import { VERSION } from '../version.js';
 import { surgeProxyToNode } from '../nodes/parse/surge.js';
 import { REASON } from './reason.js';
@@ -38,7 +38,7 @@ export function uniqueNamer({ ignoreCase = false, taken = [] } = {}) {
 }
 
 /**
- * 名称改写：fix(name) 修正客户端无法表示的字符；与内置策略名（不区分大小写）相同时，策略组加「 组」、节点加「 节点」
+ * 名称改写：名称先经过 lineSafe，再由 fix(name) 修正客户端无法表示的字符；与内置策略名（不区分大小写）相同时，策略组加「 组」、节点加「 节点」
  * （如 Proxy → Proxy 组）；与已用的名称（不区分大小写）重复时加序号。isGroup(原名) 判断是否为策略组。
  * of(原名) 给出输出名，同一原名始终得到同一结果；fresh(名称) 生成一个不对应任何原名的新名称（前置代理副本等），
  * 应在原名都登记过之后调用（见 claimNames），以免占用原名。
@@ -50,12 +50,12 @@ export function namer(reserved, fix = s => s, isGroup = () => false) {
   return {
     of(name) {
       if (!out.has(name)) {
-        const fixed = fix(name);
+        const fixed = fix(lineSafe(name));
         out.set(name, unique(builtin.has(fixed.toLowerCase()) ? fixed + (isGroup(name) ? ' 组' : ' 节点') : fixed));
       }
       return out.get(name);
     },
-    fresh: name => unique(fix(name)),
+    fresh: name => unique(fix(lineSafe(name))),
   };
 }
 
@@ -200,15 +200,15 @@ export function groupPolicies(model, g, policy, target, rejectName) {
 }
 
 /**
- * subnet 条件 → {ssid: 名称}、{cellular: true}、{raw: 原写法}（BSSID、ROUTER 等其他带前缀的条件）或 null（无法识别）。
- * legacy 表示 Surge 旧式 ssid 组：条件直接写 SSID 名称，cellular 表示蜂窝网络。
+ * subnet 条件（键已去掉引号）→ {ssid: 名称}、{cellular: true}、{raw: 原写法}（BSSID、ROUTER 等其他带前缀的条件）或 null（无法识别）。
+ * legacy 表示 Surge 旧式 ssid 组：cellular 表示蜂窝网络，其他不带上述前缀的键都是 SSID 名称（可含冒号）。
  */
 function subnetCondition(k, legacy) {
   const m = /^SSID:(.+)$/i.exec(k);
   if (m) return { ssid: m[1] };
   if (/^TYPE:CELLULAR$/i.test(k) || (legacy && /^cellular$/i.test(k))) return { cellular: true };
   if (/^(BSSID|ROUTER|TYPE|MCCMNC):/i.test(k)) return { raw: k };
-  if (legacy && !/:/.test(k)) return { ssid: k };
+  if (legacy && k) return { ssid: k };
   return null;
 }
 
@@ -504,13 +504,4 @@ export function reportRewrites(model, target) {
   if (REWRITE_SECTIONS.concat('MITM').some(s => model.sections[s] && model.sections[s].trim())) {
     model.report.other.push({ item: '重写、脚本与 MITM', target, reason: '不支持或写法与 Surge 不同，未导出' });
   }
-}
-
-/** Surge 写法配置的回读检查：[Proxy] 能读回全部节点，[Rule] 有 FINAL。返回发现的问题。 */
-export function checkSurgeFormat(out) {
-  const sec = splitSections(out.text), reasons = [];
-  const nodes = lines(sec['Proxy']).filter(l => !isComment(l)).map(parseProxyLine).filter(Boolean).length;
-  if (nodes !== out.nodeCount) reasons.push('回读校验失败：节点数不一致');
-  if (!/^FINAL,/m.test(sec['Rule'] || '')) reasons.push('缺少 FINAL 规则');
-  return reasons;
 }

@@ -12,6 +12,7 @@ export const K = {
   managed: 'aether.managed', subState: 'aether.substate', settings: 'aether.settings',
   sessions: 'aether.sessions', loginFails: 'aether.loginfails', events: 'aether.events',
   redo: 'aether.redo', managedNames: 'aether.managed.names', managedIndex: 'aether.managed.index', meta: 'aether.current.meta',
+  moduleNotice: 'aether.module.notice',
 };
 
 /** 订阅摘要的键：与完整的订阅数据分开存放，列表、总览只读这份。 */

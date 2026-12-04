@@ -10,6 +10,7 @@
 
 import { NODE_TYPES } from './types.js';
 import { base64Len } from '../util/base64.js';
+import { lineSafe } from '../util/text.js';
 
 /** 各协议的必填字段。tuic 的认证字段视版本而定，单独校验。 */
 const REQUIRED = {
@@ -49,7 +50,7 @@ export function toBool(v) {
 export function isUuid(s) { return UUID_RE.test(String(s || '')); }
 
 function cleanName(s) {
-  return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return lineSafe(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 }
 
 /** 节点里任何字符串字段含控制字符（换行等）都拒绝：写进 Surge 等一行一个定义的配置时会变成额外的行。 */

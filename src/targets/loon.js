@@ -4,10 +4,13 @@
  * 第一个规则集之前的普通规则写在 [Rule]，之后的规则（规则集、连续的普通规则段）按原顺序写成 [Remote Rule]。
  */
 import { getGP, pruneByUpstream } from '../surge/model.js';
-import { getParam, kvGet, splitSections } from '../surge/parse.js';
+import { getParam, kvGet, parseRule } from '../surge/parse.js';
 import { bool } from '../util/text.js';
 import { nodeToLoon } from '../nodes/produce/loon.js';
-import { SURGE_DIALECT, convertRuleset, hasNr, surgeDialectExpr, surgeDialectLine } from './rules.js';
+import { parseLoonLine } from '../nodes/parse/loon.js';
+import { normalizeNode } from '../nodes/model.js';
+import { SURGE_DIALECT, convertRuleset, hasNr, surgeDialectExpr, surgeDialectLine, surgeDialectRuleOk } from './rules.js';
+import { UNREADABLE, checkRuleset, controlChars, eachLine, issues, lineNo, nameTable } from './readback.js';
 import { REASON } from './reason.js';
 import {
   claimNames, convertNode, dnsServers, eachRule, encryptedDnsBy, exportNodes, fixName, groupPolicies, groupTiming, headerComment, hostEntries,
@@ -21,10 +24,15 @@ const BUILTINS = { DIRECT: 'DIRECT', REJECT: 'REJECT', 'REJECT-DROP': 'REJECT-DR
 /** Loon 的内置策略名，节点与策略组不能使用（不区分大小写比较）。 */
 const RESERVED = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-IMG', 'REJECT-DICT', 'REJECT-ARRAY', 'REJECT-VIDEO']);
 
+/**
+ * Loon 的名称修正：策略组成员、代理链与规则都以逗号分隔名称，且名称没有引号写法；
+ * 名称写在行首，以 #、; 或 // 开头时整行会被当作注释，这些前缀换成全角。
+ */
+const fixLoonName = s => fixName(',="')(s).replace(/^(#|;|\/\/)/, c => c === '#' ? '＃' : c === ';' ? '；' : '／／');
+
 /** 生成 Loon 配置正文。返回 {text, nodeCount, groupCount, ruleCount, rulesetCount, rs}。 */
 export function buildLoon(model, opts = {}) {
-  // 策略组成员、代理链、规则都以逗号分隔名称
-  const names = namer(RESERVED, fixName(',="'), n => model.groups.has(n));
+  const names = namer(RESERVED, fixLoonName, n => model.groups.has(n));
   const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, ov) => convertNode(p, ov, nodeToLoon));
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, BUILTINS, n => exported.has(n) || needGroups.has(n), names.of);
@@ -81,7 +89,7 @@ function groupLines(model, needGroups, names, policy) {
     const name = names.of(gname);
     if (isSubnetGroup(g)) {
       reportGroup(model, g, ID, 'ssid');
-      const keyOf = c => c.cellular ? 'cellular' : c.ssid && !/"/.test(c.ssid) ? '"' + c.ssid + '"' : null;
+      const keyOf = c => c.cellular ? 'cellular' : c.ssid && !/[",]/.test(c.ssid) ? '"' + c.ssid + '"' : null;
       const parts = ['ssid', 'default=' + subnetDefault(model, g, policy, ID, 'REJECT')]
         .concat(subnetEntries(model, g, policy, ID, keyOf).map(([k, v]) => k + '=' + v));
       out.push(name + ' = ' + parts.join(','));
@@ -192,5 +200,69 @@ function hostLines(model) {
   return out.length ? ['', '[Host]'].concat(out) : [];
 }
 
-/** 发布前检查：[Rule] 有 FINAL。 */
-export const check = out => /^FINAL,/m.test(splitSections(out.text)['Rule'] || '') ? [] : ['缺少 FINAL 规则'];
+const GROUP_TYPES = new Set(['select', 'url-test', 'fallback', 'load-balance', 'ssid']);
+/** 「名称 = 内容」→ [名称, 以逗号切分的各项]；Loon 的名称中没有 = 与逗号（见 fixLoonName）。 */
+const nameAndFields = ln => { const e = ln.indexOf('='); return e > 0 ? [ln.slice(0, e).trim(), ln.slice(e + 1).split(',').map(x => x.trim())] : [null, []]; };
+
+/**
+ * 发布前检查：[Proxy]（按 Loon 写法解析为节点）、[Proxy Chain]、[Proxy Group]、[Rule]、[Remote Rule] 与 [Remote Filter] 的每一行都能读回；
+ * 策略组成员、代理链各段、规则与远程规则的策略须已定义；规则按 SURGE_DIALECT.loon 的能力检查；远程规则的地址见 checkRuleset；
+ * 节点数、策略组数与生成时一致；有 FINAL。
+ */
+export function check(out) {
+  const bad = issues();
+  controlChars(out.text, bad);
+  const names = nameTable(RESERVED);
+  let nodes = 0, groups = 0, final = false;
+  eachLine(out.text, (sec, ln, no) => {
+    const unreadable = () => bad.add(UNREADABLE, lineNo(no));
+    if (sec === 'Proxy') {
+      const [name] = nameAndFields(ln);
+      try { if (!name) throw new Error(); normalizeNode(parseLoonLine(ln)); } catch (e) { unreadable(); return; }
+      nodes++;
+      names.define(name);
+    } else if (sec === 'Proxy Chain') {
+      const [name, f] = nameAndFields(ln);
+      const segs = f.filter(x => !x.includes('='));
+      if (!name || segs.length < 2 || segs.some(x => !x)) { unreadable(); return; }
+      names.define(name);
+      segs.forEach(names.ref);
+    } else if (sec === 'Proxy Group') {
+      const [name, f] = nameAndFields(ln);
+      if (!name || !GROUP_TYPES.has(f[0])) { unreadable(); return; }
+      groups++;
+      names.define(name);
+      if (f[0] === 'ssid') {
+        // 条件与默认策略都写成「键=策略」，SSID 名称可能含 =，策略名中没有
+        if (f.slice(1).some(x => !x.includes('='))) { unreadable(); return; }
+        f.slice(1).forEach(x => names.ref(x.slice(x.lastIndexOf('=') + 1)));
+        return;
+      }
+      const members = f.slice(1).filter(x => !x.includes('='));
+      if (!members.length || members.some(x => !x)) { unreadable(); return; }
+      members.forEach(names.ref);
+    } else if (sec === 'Rule') {
+      const r = parseRule(ln, true);
+      if (!r || !r.policy) { unreadable(); return; }
+      names.ref(r.policy);
+      if (r.type === 'FINAL') { final = true; return; }
+      if (!surgeDialectRuleOk(SURGE_DIALECT.loon, r)) bad.add('使用了不支持的规则', lineNo(no) + '（' + r.type + '）');
+    } else if (sec === 'Remote Rule') {
+      const f = ln.split(',').map(x => x.trim());
+      const kv = Object.fromEntries(f.slice(1).map(x => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]));
+      if (f.slice(1).some(x => x.indexOf('=') <= 0) || !kv.policy) { unreadable(); return; }
+      names.ref(kv.policy);
+      checkRuleset(f[0], ['loon', 'loon-no-resolve'], out.rs, bad, no);
+    } else if (sec === 'Remote Filter') {
+      const [name] = nameAndFields(ln);
+      if (!name) { unreadable(); return; }
+      names.define(name);
+    }
+  });
+  names.report(bad);
+  const reasons = bad.list();
+  if (nodes !== out.nodeCount) reasons.push('回读校验失败：节点数不一致');
+  if (groups !== out.groupCount) reasons.push('回读校验失败：策略组数不一致');
+  if (!final) reasons.push('缺少 FINAL 规则');
+  return reasons;
+}

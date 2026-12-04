@@ -6,7 +6,7 @@ import { PUBLISH_STATE } from '../lib/status.js';
 import { Button, Kpi, Loading, Notice, PageHead, Row, Section } from '../components/ui.jsx';
 import { confirmDialog } from '../components/overlay.jsx';
 
-const WHY = { 'profile-reloaded': '配置重载', 'engine-started': 'Surge 启动', cron: '每日定时', manual: '管理页手动', manually: '脚本手动运行', 'first-request': '首次请求' };
+const WHY = { 'profile-reloaded': '配置重载', 'engine-started': 'Surge 启动', cron: '每日定时', manual: '管理页手动', manually: '脚本手动运行', 'first-request': '首次请求', 'version-changed': '脚本更新' };
 const TABS = [['nodes', '未导出的节点'], ['groups', '策略组调整'], ['rules', '未导出的规则'], ['rulesets', '规则集调整'], ['approx', '近似转换'], ['other', '其他']];
 const num = v => v == null ? '—' : v;
 
@@ -64,7 +64,7 @@ export function Publish() {
           <>
             {d.state === 'failing' && (
               <Notice kind="bad">
-                <b>最新更改未通过校验，客户端仍在使用 {dateTime(d.at)} 的版本。</b>
+                <b>{d.stale ? 'Aether 已更新到 ' + d.stale + '，但新版本未通过校验，订阅暂时不可用（客户端收到 503，稍后重试）。' : '最新更改未通过校验，客户端仍在使用 ' + dateTime(d.at) + ' 的版本。'}</b>
                 <ul class="reasons">{d.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
                 {d.pendingAt ? <div style={{ marginTop: '10px' }}><Button variant="danger" solid onClick={async () => {
                   if (await confirmDialog({ title: '强制发布？', text: '跳过校验，直接发布 ' + dateTime(d.pendingAt) + ' 生成的版本。请先确认上面列出的问题不影响使用。', confirm: '强制发布', danger: true })) act('force');
@@ -96,8 +96,8 @@ export function Publish() {
             <Section title="版本操作">
               <div class="panel">
                 {d.externalCount > 0 && <Row title="更新外部策略组" desc={'重新下载 ' + d.externalCount + ' 个外部策略组的节点列表并重新生成'} end={<Button onClick={() => act('refresh')}>更新</Button>} />}
-                <Row title="回滚" desc={d.prevAt ? '恢复到 ' + dateTime(d.prevAt) + ' 发布的版本' : '没有可回滚的版本'}
-                  end={<Button disabled={!d.prevAt} onClick={async () => {
+                <Row title="回滚" desc={!d.prevAt ? '没有可回滚的版本' : d.prevOther ? '上一版本由' + (d.prevVersion ? ' Aether ' + d.prevVersion + ' ' : '其他版本的 Aether ') + '生成，无法回滚到其他版本生成的内容' : '恢复到 ' + dateTime(d.prevAt) + ' 发布的版本'}
+                  end={<Button disabled={!d.prevAt || d.prevOther} onClick={async () => {
                     if (await confirmDialog({ title: '回滚到上一版本？', text: '客户端下次更新时会拿到 ' + dateTime(d.prevAt) + ' 的版本。', confirm: '回滚' })) act('rollback');
                   }}>回滚</Button>} />
               </div>

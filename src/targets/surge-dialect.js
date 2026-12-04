@@ -15,7 +15,8 @@
 import { getGP } from '../surge/model.js';
 import { builtinName, getParam, proxyNameForLine, proxyToLine } from '../surge/parse.js';
 import { bool, q, qName } from '../util/text.js';
-import { SURGE_DIALECT, convertRuleset, surgeDialectExpr, surgeDialectLine } from './rules.js';
+import { SURGE_DIALECT, convertRuleset, surgeDialectExpr, surgeDialectLine, surgeDialectRuleOk } from './rules.js';
+import { checkSurgeFormat } from './readback.js';
 import { REASON } from './reason.js';
 import {
   PROXY_DROP_FOR_IOS, aliasOf, builtinPolicy, claimNames, eachRule, exportNodes, groupPolicies, headerComment, hostSection, isHttpUrl,
@@ -100,7 +101,8 @@ export function buildSurgeDialect(C, model, opts = {}) {
     const parts = [type];
     if (type === 'subnet') {
       parts.push('default = ' + qName(subnetDefault(model, g, policy, ID, 'REJECT')));
-      const keyOf = c => c.ssid ? 'SSID:' + c.ssid : c.cellular ? 'TYPE:CELLULAR' : c.raw;
+      // 条件键不加引号写出，含逗号、等号、引号或首尾空白的无法写出
+      const keyOf = c => { const k = c.ssid ? 'SSID:' + c.ssid : c.cellular ? 'TYPE:CELLULAR' : c.raw; return /[,="]/.test(k) || k !== k.trim() ? null : k; };
       for (const [key, to] of subnetEntries(model, g, policy, ID, keyOf)) parts.push(key + ' = ' + qName(to));
     } else {
       parts.push(...groupPolicies(model, g, policy, ID, 'REJECT').map(qName));
@@ -144,6 +146,16 @@ export function buildSurgeDialect(C, model, opts = {}) {
   else reportRewrites(model, ID);
   out.push('');
   return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: used.size, rs: refs.dump() };
+}
+
+/**
+ * 按能力表 C 的发布前检查（见 checkSurgeFormat）：策略组类型为 C.groupTypes 中的写法，规则按 SURGE_DIALECT 的能力检查，
+ * 规则集地址为 http(s) 原地址或本客户端格式的 Aether 规则集地址。
+ */
+export function checkSurgeDialect(C, out) {
+  const groupTypes = new Set(Object.values(C.groupTypes).concat(C.persistentLoadBalance ? ['load-balance'] : []));
+  return checkSurgeFormat(out, { builtins: C.reserved, upstream: C.upstreamParam || 'underlying-proxy', groupTypes,
+    ruleOk: r => surgeDialectRuleOk(SURGE_DIALECT[C.id], r), rulesetFmts: [C.id], localSets: false });
 }
 
 /** RULE-SET / DOMAIN-SET：客户端能直接读取原文件时分发原地址，否则由 Aether 转换后提供。 */

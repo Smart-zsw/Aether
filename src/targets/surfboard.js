@@ -1,8 +1,8 @@
 /** Surfboard（Android）托管配置：能力表与 [General] 写法，生成过程见 surge-dialect.js。 */
 import { kvGet } from '../surge/parse.js';
 import { REASON } from './reason.js';
-import { checkSurgeFormat, dnsServers, encryptedDnsBy, ipv6On, isHttpUrl, testTimeout } from './common.js';
-import { buildSurgeDialect } from './surge-dialect.js';
+import { dnsServers, encryptedDnsBy, ipv6On, isHttpUrl, testTimeout } from './common.js';
+import { buildSurgeDialect, checkSurgeDialect } from './surge-dialect.js';
 
 const ID = 'surfboard';
 /** 支持的内置策略（写法与 Surge 相同）。 */
@@ -52,8 +52,8 @@ const C = {
 
 export function buildSurfboard(model, opts) { return buildSurgeDialect(C, model, opts); }
 
-/** 发布前检查，见 checkSurgeFormat。 */
-export const check = checkSurgeFormat;
+/** 发布前检查，见 checkSurgeDialect。 */
+export const check = out => checkSurgeDialect(C, out);
 
 /** [General]：加密 DNS 只保留支持的协议，测速地址须为 http。 */
 function generalLines(model) {

@@ -2,8 +2,8 @@
  * Surge 规则在各客户端的写法，以及规则集文件的转换。
  * [Rule] 中的规则与规则集文件里的行共用同一套单行转换：输入为 parseRule 的结果，返回该客户端的写法，不支持时返回 null。
  */
-import { LAN_RULESET, LOGICAL, parseDomainSetText, parseRulesetText } from '../surge/parse.js';
-import { toAsciiDomain } from '../util/text.js';
+import { LAN_RULESET, LOGICAL, parseDomainSetText, parseRule, parseRulesetText } from '../surge/parse.js';
+import { CONTROL_CHAR, toAsciiDomain } from '../util/text.js';
 import { isRulesetRule } from './common.js';
 
 const lower = s => String(s).toLowerCase();
@@ -72,6 +72,27 @@ export function surgeDialectExpr(spec, r) {
   return value === null ? null : { expr: t + ',' + value, opts, same };
 }
 
+/** parseRule 的结果不做转换、按 surgeDialectExpr 的写法拼成「类型,值」或逻辑规则的整体写法；值无法表示时为 null。 */
+function rawExpr(r) {
+  if (LOGICAL[r.type]) {
+    const subs = (r.subs || []).map(s => { const e = rawExpr(s); return e === null ? null : '(' + [e].concat(s.opts).join(',') + ')'; });
+    return subs.includes(null) ? null : r.type + ',(' + subs.join(',') + ')';
+  }
+  const v = qv(String(r.value == null ? '' : r.value));
+  return v === null ? null : r.type + ',' + v;
+}
+
+/**
+ * 读回检查：一条规则（parseRule 的结果）是否已是该客户端的写法。surgeDialectExpr 的结果连同修饰符拼成一行，
+ * 须与原规则按同一写法拼出的一行相同：类型（需要改名的按客户端写法，如 Shadowrocket 的 DST-PORT）、值（如 IP-ASN 不带 AS、
+ * IP-CIDR 带掩码）与修饰符都已是客户端写法，逻辑规则的子规则同样如此。
+ */
+export function surgeDialectRuleOk(spec, r) {
+  const x = surgeDialectExpr(spec, r);
+  const raw = rawExpr(r);
+  return !!x && raw !== null && [x.expr].concat(x.opts).join(',') === [raw].concat(r.opts).join(',');
+}
+
 /** surgeDialectExpr 的结果加上策略：逻辑规则的修饰符已在各子规则里，策略写在末尾；其余规则的修饰符写在策略之后。 */
 export function surgeDialectLine(x, policy) {
   return LOGICAL[x.expr.split(',')[0]] ? x.expr + ',' + policy : [x.expr, policy].concat(x.opts).join(',');
@@ -111,6 +132,15 @@ export function quantumultXPairs(r) {
   return { pairs: [[t, v]], partial: false };
 }
 export const quantumultXLine = (pair, policy) => pair[0] + ', ' + pair[1] + ', ' + policy;
+
+/** Quantumult X 支持的规则类型（quantumultXPairs 写出的类型）。 */
+export const QUANTUMULT_X_RULE_TYPES = new Set(Object.values(QUANTUMULT_X_TYPE));
+
+/** Quantumult X 的一行规则 → {type, value, policy}；不是「类型, 值, 策略」或类型不支持时返回 null。 */
+export function parseQuantumultXRule(line) {
+  const f = String(line).split(',').map(x => x.trim());
+  return f.length === 3 && QUANTUMULT_X_RULE_TYPES.has(f[0]) && f[1] && f[2] ? { type: f[0], value: f[1], policy: f[2] } : null;
+}
 
 // ───────────────────────────── Clash ─────────────────────────────
 
@@ -257,6 +287,9 @@ export function rulesetItems(src, resolve) {
 /** Aether 提供的规则集格式名（规则集地址 rules/<格式>/… 中的一段）。 */
 export const RULESET_FORMATS = ['surfboard', 'shadowrocket', 'loon', 'loon-no-resolve', 'quantumult-x'].concat(PROVIDER_KINDS.map(k => 'stash-' + k));
 
+/** 规则集地址中订阅地址公共部分之后的一段：rules/<格式>/<标识>[/<策略>].list，策略为 URL 安全的 Base64（Quantumult X 的规则每行都带策略）。 */
+export const RULESET_PATH = new RegExp('^rules/(' + RULESET_FORMATS.join('|') + ')/([a-z0-9]+)(?:/([A-Za-z0-9_-]+))?\\.list$');
+
 /**
  * 规则集 → 指定客户端的规则集文件。fmt：surfboard / shadowrocket / loon（Surge 写法）、loon-no-resolve（引用处带 no-resolve，
  * IP 规则逐条加上）、quantumult-x（每行带策略）、stash-<类别>（见 PROVIDER_KINDS）。
@@ -302,6 +335,28 @@ export function convertRuleset(fmt, src, opt = {}) {
     return { lines: out, dropped, same: false };
   }
   throw new Error('未知的规则集格式 ' + fmt);
+}
+
+/**
+ * 读回检查：规则集文件（convertRuleset 的结果或规则段）中的一行能否按格式 fmt 读回，返回问题说明，可以读回时为 null。
+ * Surge 写法的格式按 surgeDialectRuleOk 检查（domainSet 表示原样分发的 DOMAIN-SET，每行一个域名）；Quantumult X 按 parseQuantumultXRule；
+ * Stash 的 domain、ipcidr 类别为域名与网段，classical 再转换一次结果不变。
+ */
+export function rulesetRowError(fmt, line, domainSet = false) {
+  const s = String(line);
+  if (CONTROL_CHAR.test(s)) return '含有控制字符';
+  if (fmt === 'loon-no-resolve') fmt = 'loon';
+  if (SURGE_DIALECT[fmt]) {
+    if (domainSet) return /^\.?[^\s,.][^\s,]*$/.test(s) ? null : '不是域名';
+    const r = parseRule(s, false);
+    return r && surgeDialectRuleOk(SURGE_DIALECT[fmt], r) ? null : '规则类型或写法不受支持';
+  }
+  if (fmt === 'quantumult-x') return parseQuantumultXRule(s) ? null : '规则类型或写法不受支持';
+  const kind = fmt.startsWith('stash-') ? fmt.slice(6) : null;
+  if (kind === 'domain') return /^(\+\.)?[^\s,+][^\s,]*$/.test(s) ? null : '不是域名';
+  if (kind === 'ipcidr' || kind === 'ipcidr-no-resolve') return /^[0-9A-Fa-f.:]+\/\d{1,3}$/.test(s) ? null : '不是网段';
+  if (kind === 'classical') { const r = parseRule(s, false); return r && stashRow(r) === s ? null : '规则类型或写法不受支持'; }
+  return '未知的规则集格式 ' + fmt;
 }
 
 /**

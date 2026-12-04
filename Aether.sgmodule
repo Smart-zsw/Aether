@@ -1,20 +1,20 @@
 #!name=Aether
 #!desc=专为 Surge 打造的订阅管理工具：聚合机场订阅并写入当前配置，同时将配置分发至其他设备与客户端。\n管理页：http://aether.surge/aether/<admin_key>/
 #!category=订阅管理
-#!version=1.1.0
+#!version=1.2.0
 #!author=Smart-zsw
 #!homepage=https://github.com/Smart-zsw/Aether
-#!icon=https://raw.githubusercontent.com/Smart-zsw/Aether/v1.1.0/assets/icon.png
+#!icon=https://raw.githubusercontent.com/Smart-zsw/Aether/main/assets/icon.png
 #!system=mac
 #!requirement=CORE_VERSION>=6012000
 #!arguments=host:aether.invalid,port:8443,admin_key
 #!arguments-desc=host：订阅域名，不含协议与端口。\nport：对外访问端口。\nadmin_key：管理页访问密钥，至少 16 位字母或数字。\n机场订阅、订阅令牌等其他设置在管理页中配置。
 
 [Script]
-Aether 订阅服务 = type=http-request,pattern=^http://[^/]+/aether/,requires-body=true,max-size=262144,script-path=https://raw.githubusercontent.com/Smart-zsw/Aether/v1.1.0/dist/Aether.js,timeout=120,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}"
-Aether 配置重载 = type=event,event-name=profile-reloaded,script-path=https://raw.githubusercontent.com/Smart-zsw/Aether/v1.1.0/dist/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}"
-Aether 引擎启动 = type=event,event-name=engine-started,script-path=https://raw.githubusercontent.com/Smart-zsw/Aether/v1.1.0/dist/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}"
-Aether 定时更新 = type=cron,cronexp="0 1 * * *",script-path=https://raw.githubusercontent.com/Smart-zsw/Aether/v1.1.0/dist/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}"
+Aether 订阅服务 = type=http-request,pattern=^http://[^/]+/aether/,requires-body=true,max-size=262144,script-path=https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.js,timeout=120,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}&module=1"
+Aether 配置重载 = type=event,event-name=profile-reloaded,script-path=https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}&module=1"
+Aether 引擎启动 = type=event,event-name=engine-started,script-path=https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}&module=1"
+Aether 定时更新 = type=cron,cronexp="0 1 * * *",script-path=https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.js,timeout=300,argument="host={{{host}}}&port={{{port}}}&admin={{{admin_key}}}&module=1"
 
 [Rule]
 # 拒绝未由脚本应答的明文请求，避免经代理端口转发（脚本在规则匹配之前执行）
