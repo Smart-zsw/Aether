@@ -12,7 +12,8 @@ import { useRoute, href } from './lib/router.js';
 import { THEMES, applyTheme, getTheme, setTheme } from './lib/theme.js';
 import { onPageHead, pageHead } from './lib/page.js';
 import { setupFlagFont } from './lib/flags.js';
-import { Icon } from './components/icons.jsx';
+import { GitHubMark, Icon } from './components/icons.jsx';
+import { HOMEPAGE } from '../version.js';
 import { Button } from './components/ui.jsx';
 import { Toasts } from './components/overlay.jsx';
 import { CommandPalette } from './components/CommandPalette.jsx';
@@ -139,6 +140,7 @@ function Topbar({ fallbackTitle, onMenu, onActivity }) {
       <div class="topbar-tools">
         <Button variant="ghost" iconOnly icon="activity" title="活动记录" onClick={onActivity} />
         <ThemeButton />
+        <a class="btn btn-ghost btn-icon" href={HOMEPAGE} target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库"><GitHubMark /></a>
       </div>
     </header>
   );

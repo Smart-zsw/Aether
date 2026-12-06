@@ -185,6 +185,7 @@ npm run dev               # 本地预览管理页（Surge 替身环境与示例�
 
 - [Preact](https://preactjs.com)（MIT）：管理页前端框架；
 - [Lucide](https://lucide.dev)（ISC）：管理页图标；
+- [GitHub Octicons](https://github.com/primer/octicons)（MIT）：仓库入口的 GitHub 标志；
 - [country-flag-emoji-polyfill](https://github.com/talkjs/country-flag-emoji-polyfill)（MIT）与 [Twemoji](https://github.com/twitter/twemoji)（CC-BY 4.0）：在不显示国旗 emoji 的系统上显示国旗。
 
 Surge 及各客户端的图标归各自权利人所有，仅用于标识对应的客户端。

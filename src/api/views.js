@@ -17,9 +17,8 @@ import { maskUrl } from '../util/text.js';
 import { ruleLabel } from '../shared/rule-defs.js';
 import { listSessions } from '../auth/session.js';
 import { otpauthUri } from '../auth/otp.js';
-import { VERSION } from '../version.js';
+import { HOMEPAGE, VERSION } from '../version.js';
 
-const HOMEPAGE = 'https://github.com/Smart-zsw/Aether';
 const TRAFFIC_ALERT = 0.8, EXPIRE_ALERT_DAYS = 7;
 
 /** 管理页的公网入口地址；未开启或未设置订阅域名时为空。 */
