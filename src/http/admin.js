@@ -51,6 +51,20 @@ function securityHeaders(secure, type) {
 }
 
 const FORBIDDEN = '请求来源校验未通过。请返回管理页刷新后重试。';
+
+/**
+ * 公网入口来源校验未通过时的说明。浏览器的 Origin 与模块参数 host 为同一域名、只是协议或端口不同时（反向代理换了端口最常见），
+ * 指出应在模块参数中改成的端口；其他情况为通用说明。
+ */
+function originHint(req, args) {
+  const o = /^(https?):\/\/([^/:]+)(?::(\d+))?$/i.exec(String(hdr(req.headers, 'origin') || ''));
+  if (!o || !args.host || o[2].toLowerCase() !== args.host.toLowerCase()) return FORBIDDEN;
+  if (o[1].toLowerCase() !== 'https') return '公网入口只能通过 https 访问，请改用 https:// 打开管理页。';
+  const port = o[3] ? parseInt(o[3], 10) : 443;
+  if (port === args.port) return FORBIDDEN;
+  return '当前通过端口 ' + port + ' 访问，而 Surge 模块参数 port 为 ' + args.port + '。请在 Surge 的「模块」中把 Aether 的 port 改为 ' + port + '，订阅地址也会随之更新。';
+}
+
 const text = (status, body, extra) => respond(status, body, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }, extra || {}));
 const json = (status, data, secure) => respond(status, JSON.stringify(data), securityHeaders(secure, 'application/json; charset=utf-8'));
 const methodOf = req => String(req.method || 'GET').toUpperCase();
@@ -136,7 +150,7 @@ export async function serveManage(args, req, u, base) {
 
   if (rest === 'login') {
     if (method === 'POST') {
-      if (!sameOrigin(req, publicOrigin(args))) return text(403, FORBIDDEN);
+      if (!sameOrigin(req, publicOrigin(args))) return loginResponse(403, originHint(req, args));
       const r = attemptLogin(args, parseForm(req.body), ip, ua);
       if (r.token) {
         if (session) destroySession(session.id);
@@ -159,7 +173,8 @@ export async function serveManage(args, req, u, base) {
   const clear = cookieValue(req) && !session ? { 'Set-Cookie': sessionCookie('') } : {};
   if (rest.startsWith('api/')) {
     if (!session) return respond(401, JSON.stringify({ error: '登录已失效', login: base + 'login' }), Object.assign(securityHeaders(true, 'application/json; charset=utf-8'), clear));
-    if (method === 'POST' && (!sameOrigin(req, publicOrigin(args)) || !ctEq(String(hdr(req.headers, 'x-aether-csrf') || ''), session.csrf))) return text(403, FORBIDDEN);
+    if (method === 'POST' && !sameOrigin(req, publicOrigin(args))) return json(403, { error: originHint(req, args) }, true);
+    if (method === 'POST' && !ctEq(String(hdr(req.headers, 'x-aether-csrf') || ''), session.csrf)) return json(403, { error: FORBIDDEN }, true);
     if (rest === 'api/logout' && method === 'POST') {
       destroySession(session.id);
       return respond(200, JSON.stringify({ ok: true, login: base + 'login' }), Object.assign(securityHeaders(true, 'application/json; charset=utf-8'), { 'Set-Cookie': sessionCookie('') }));

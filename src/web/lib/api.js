@@ -28,8 +28,8 @@ async function request(method, path, body) {
     location.href = d.login || 'login';
     throw new Error('登录已失效');
   }
-  if (res.status === 403) throw new Error('请求来源未通过校验，请刷新页面后重试');
   const data = await res.json().catch(() => null);
+  if (res.status === 403) throw new Error((data && data.error) || '请求来源未通过校验，请刷新页面后重试');
   if (!res.ok) throw new Error((data && data.error) || '请求失败（HTTP ' + res.status + '）');
   return data;
 }

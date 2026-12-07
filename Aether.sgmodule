@@ -1,7 +1,7 @@
 #!name=Aether
 #!desc=专为 Surge 打造的订阅管理工具：聚合机场订阅并写入当前配置，同时将配置分发至其他设备与客户端。\n管理页：http://aether.surge/aether/<admin_key>/
 #!category=订阅管理
-#!version=1.2.1
+#!version=1.2.2
 #!author=Smart-zsw
 #!homepage=https://github.com/Smart-zsw/Aether
 #!icon=https://raw.githubusercontent.com/Smart-zsw/Aether/main/assets/icon.png

@@ -10,12 +10,18 @@ import { fmtTime } from '../util/time.js';
 /** 需要读取的配置段。 */
 const NEED_SECTIONS = /^(General|Proxy|Proxy Group|Rule|Host|URL Rewrite|Header Rewrite|Body Rewrite|Map Local|Script|SSID Setting|MITM|Keystore|WireGuard .+|Ruleset .+)$/;
 
+/** Surge HTTP API 出错时返回的原因（{error} 或 {message}），写成「：原因」；没有时为空。 */
+function surgeReason(r) {
+  const why = r && typeof r === 'object' && (r.error || r.message);
+  return typeof why === 'string' && why.trim() ? '：' + why.trim() : '';
+}
+
 /** 轻量签名：各段版本、外部资源更新时间、策略组解析结果。任何一项变化都需要重新生成。 */
 export async function lightSig() {
   const r = await Promise.all([api('GET', '/v1/profiles/sections'), api('GET', '/v1/external_resources'), api('GET', '/v1/policy_groups')]);
   const secs = r[0], res = r[1], pg = r[2];
-  if (!secs || !Array.isArray(secs.sections)) throw new Error('读取配置段列表失败');
-  if (!pg || typeof pg !== 'object') throw new Error('读取策略组信息失败');
+  if (!secs || !Array.isArray(secs.sections)) throw new Error('Surge 无法读取当前配置' + surgeReason(secs) + '，请检查配置文件');
+  if (!pg || typeof pg !== 'object') throw new Error('Surge 无法提供策略组信息' + surgeReason(pg));
   const defs = ((res && res.defines) || []).filter(d => d.type !== 'script');
   // 只读段（例如由 #!include 引入）没有 revision，用内容哈希判断是否变化
   const ro = secs.sections.filter(s => s.revision == null && s.exists !== false && NEED_SECTIONS.test(s.section));
