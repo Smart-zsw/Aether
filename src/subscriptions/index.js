@@ -3,6 +3,7 @@
  *
  * 订阅：{id, name, url, uaPreset, ua, tag, manual, autoUpdate, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
  * tag 为机场标识（未设置时使用名称，空字符串表示不加），供全局规则「添加机场标识」使用。
+ * autoUpdate 为 true（开启）、false（关闭）或 null（跟随设置中的全局默认 autoUpdateDefault），最终结果见 isAutoUpdate。
  * 每个订阅最近一次成功下载并解析出的节点（处理前）保存在 K.subData + id，处理规则修改后无需重新下载即可重算。
  *
  * 流水线：
@@ -13,13 +14,14 @@
  *   5. 生成 Surge 写法，写入当前配置的 [Proxy]（只替换 Aether 写入的行；与已有节点重名时追加序号）。
  * 写入 [Proxy] 的节点对象同时保存在 K.managed，导出其他客户端时直接使用，避免经 Surge 写法转换造成的信息损失。
  */
-import { K, api, httpGet, logEvent, now, pool, sread, subSummaryKey, swrite, swriteIfChanged, surgeInfo, versionAtLeast } from '../runtime/env.js';
+import { K, api, httpGet, logEvent, now, pool, sread, subSummaryKey, swrite, swriteIfChanged, surgeInfo } from '../runtime/env.js';
 import { detectRegion } from '../nodes/ops/regions.js';
 import { infoFromNames } from './traffic.js';
 import { loadSettings, readSettings, saveSettings } from '../runtime/settings.js';
 import { parseSubscription } from '../nodes/parse/index.js';
 import { applyOperators, dedupe, infoIndexes, SOURCE, DEFAULT_SOURCE_TEMPLATE, DEFAULT_INFO_ARGS } from '../nodes/ops/index.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
+import { featuresFor } from '../targets/features.js';
 import { parseProxyLine } from '../surge/parse.js';
 import { isComment, lines } from '../util/text.js';
 
@@ -134,16 +136,22 @@ export function initDefaults() {
   saveSettings(st);
   return true;
 }
-/** 是否参与自动更新（每天 1:00 与引擎启动时补更）；关闭后只在管理页手动更新。 */
-export const isAutoUpdate = s => s.autoUpdate !== false;
+/** 订阅的自动更新设置是否跟随全局默认（未单独开启或关闭）。 */
+export const followsDefault = s => s.autoUpdate !== true && s.autoUpdate !== false;
+
+/**
+ * 是否参与自动更新（每天 1:00 与引擎启动时补更）：订阅单独开启或关闭时按订阅，否则按设置中的全局默认 autoUpdateDefault。
+ * 不参与的订阅只在管理页手动更新。
+ */
+export function isAutoUpdate(s) {
+  return followsDefault(s) ? readSettings().autoUpdateDefault : s.autoUpdate;
+}
 export const isDue = s => now() - (subSummaryOf(s.id).at || 0) >= REFRESH_INTERVAL;
 
-/** Surge 写法生成选项：按当前 Surge 版本决定可用参数。 */
+/** 写入本机 [Proxy] 的生成选项：按本机 Surge 的平台与版本（surgeInfo），由 features.js 判断可用的分级特性。 */
 export function surgeProduceOpts() {
   const i = surgeInfo();
-  const mac = i.system === 'macOS';
-  const ok = mac ? versionAtLeast(i.version, '6.13') : versionAtLeast(i.version, '6.1');
-  return { clientFingerprint: ok, ech: ok };
+  return { features: featuresFor('surge', { platform: i.system === 'macOS' ? 'mac' : 'ios', version: i.version || null }) };
 }
 
 /** 全局规则中启用的「筛选信息条目」的参数；没有启用时为 null。 */

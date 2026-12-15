@@ -29,13 +29,25 @@ function parseBatch(text) {
 
 const PRESET_OPTIONS = [[AUTO_UA, '自动（推荐）']].concat(UA_PRESETS.map(([id, label]) => [id, '固定为 ' + label]), [[CUSTOM_UA, '自定义 User-Agent']]);
 
-/** sub 为现有订阅（含 sample：一个节点原名，用于前缀示例）；新增时为 null。 */
-export function SubForm({ sub, onClose }) {
+/** 每日自动更新的三种设置：跟随全局（null）、开启、关闭。autoDefault 为当前的全局默认。 */
+function AutoUpdatePick({ value, autoDefault, onChange }) {
+  const key = value === true ? 'on' : value === false ? 'off' : 'follow';
+  return (
+    <Segmented label="每天 1:00 自动更新" value={key} onChange={k => onChange(k === 'on' ? true : k === 'off' ? false : null)}
+      options={[['follow', '跟随全局（当前：' + (autoDefault ? '开启' : '关闭') + '）'], ['on', '开启'], ['off', '关闭']]} />
+  );
+}
+
+/**
+ * sub 为现有订阅（含 sample：一个节点原名，用于前缀示例；autoUpdateSetting 为订阅自身的自动更新设置）；新增时为 null。
+ * autoDefault 为设置中的「订阅默认每日自动更新」。
+ */
+export function SubForm({ sub, autoDefault, onClose }) {
   const isNew = !sub;
   const [f, setF] = useState(() => ({
     name: sub ? sub.name : '', url: '', uaPreset: sub ? sub.uaPreset : AUTO_UA, ua: sub ? sub.ua : '',
     tagMode: !sub || sub.tag == null ? 'default' : sub.tag === '' ? 'none' : 'custom', tag: sub && sub.tag ? sub.tag : '',
-    autoUpdate: sub ? sub.autoUpdate : true, enabled: sub ? sub.enabled : true,
+    autoUpdate: sub ? sub.autoUpdateSetting : null, enabled: sub ? sub.enabled : true,
     ...manualForm(sub && sub.manual),
   }));
   const [error, setError] = useState('');
@@ -85,7 +97,8 @@ export function SubForm({ sub, onClose }) {
             </div>
           )}
           <div class="full panel">
-            <div class="row"><div class="row-main"><div class="row-title">每天 1:00 自动更新</div></div><div class="row-end"><Switch ariaLabel="每天 1:00 自动更新" checked={f.autoUpdate} onChange={v => set('autoUpdate', v)} /></div></div>
+            <div class="row"><div class="row-main"><div class="row-title">每天 1:00 自动更新</div>
+              <div class="sub-auto"><AutoUpdatePick value={f.autoUpdate} autoDefault={autoDefault} onChange={v => set('autoUpdate', v)} /></div></div></div>
           </div>
         </div>
       ) : (
@@ -123,8 +136,9 @@ export function SubForm({ sub, onClose }) {
           </div>
         </Field>
         <div class="full panel">
-          <div class="row"><div class="row-main"><div class="row-title">每天 1:00 自动更新</div><div class="row-desc">关闭后只在手动点击「更新」时下载</div></div>
-            <div class="row-end"><Switch ariaLabel="每天 1:00 自动更新" checked={f.autoUpdate} onChange={v => set('autoUpdate', v)} /></div></div>
+          <div class="row"><div class="row-main"><div class="row-title">每天 1:00 自动更新</div>
+            <div class="row-desc">关闭后只在手动点击「更新」时下载；跟随全局时按「设置」中的默认</div>
+            <div class="sub-auto"><AutoUpdatePick value={f.autoUpdate} autoDefault={autoDefault} onChange={v => set('autoUpdate', v)} /></div></div></div>
           <div class="row"><div class="row-main"><div class="row-title">启用</div><div class="row-desc">停用后该机场的节点从 Surge 中移除，设置保留</div></div>
             <div class="row-end"><Switch ariaLabel="启用" checked={f.enabled} onChange={v => set('enabled', v)} /></div></div>
         </div>

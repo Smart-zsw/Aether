@@ -21,9 +21,9 @@ function alpnHex(list) {
   return out;
 }
 
-/** 节点 → {out, approx} 或 {skip}。 */
+/** 节点 → {out, approx, needs（用到的分级特性的键，见 features.js）} 或 {skip}。 */
 export function nodeToQuantumultX(n) {
-  const approx = [];
+  const approx = [], needs = [];
   const kv = [];
   let bad = false;
   const add = (k, v) => {
@@ -114,6 +114,7 @@ export function nodeToQuantumultX(n) {
       break;
     case 'hysteria2':
       head = 'hysteria2=' + hp;
+      needs.push('hysteria2');
       add('password', n.password);
       add('tls-host', n.sni); verify(); tlsExtra();
       if (n.obfs === 'gecko') add('gecko-password', n['obfs-password']);
@@ -133,5 +134,5 @@ export function nodeToQuantumultX(n) {
   if (n.tfo) add('fast-open', 'true');
   add('udp-relay', n.udp || n.type === 'hysteria2' || n.type === 'anytls' ? 'true' : 'false');
   if (bad) return { skip: '密码或参数中含有逗号或换行，无法表示' };
-  return { out: [head].concat(kv).join(', '), approx };
+  return { out: [head].concat(kv).join(', '), approx, needs };
 }

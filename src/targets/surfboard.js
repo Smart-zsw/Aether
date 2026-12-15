@@ -53,7 +53,7 @@ const C = {
 export function buildSurfboard(model, opts) { return buildSurgeDialect(C, model, opts); }
 
 /** 发布前检查，见 checkSurgeDialect。 */
-export const check = out => checkSurgeDialect(C, out);
+export const check = checkSurgeDialect(C);
 
 /** [General]：加密 DNS 只保留支持的协议，测速地址须为 http。 */
 function generalLines(model) {

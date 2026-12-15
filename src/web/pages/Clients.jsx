@@ -39,7 +39,7 @@ export function Clients() {
       <Loading res={res}>{d => (
         <>
           {!d.host ? <Notice kind="warn">尚未在模块参数中填写 host（订阅域名），订阅地址暂时无法生成。</Notice> : (
-            <Section title="订阅地址" note="按客户端类型提供，所有设备共用同一个访问令牌"
+            <Section title="订阅地址" note="按客户端类型提供，所有设备共用同一个访问令牌；从 User-Agent 识别不出客户端版本时，可在地址后加 ?client=客户端/版本号 指定，如 ?client=quantumult-x/1.9.0"
               actions={<Button size="sm" variant="danger" icon="refresh" title="地址泄露时使用：旧地址立即失效，各客户端需要重新导入" onClick={async () => {
                 if (await confirmDialog({ title: '更换订阅地址？', text: '会生成新的访问令牌，当前所有订阅地址立即失效，已导入的客户端需要重新导入新地址。一般只在地址泄露时使用。', confirm: '更换', danger: true })) act('token-rotate');
               }}>更换地址</Button>}>

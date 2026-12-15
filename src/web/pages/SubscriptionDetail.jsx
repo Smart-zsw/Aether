@@ -8,6 +8,7 @@ import { href, navigate } from '../lib/router.js';
 import { Button, Kpi, LinkButton, Loading, Notice, PageHead, Row, Section, Switch } from '../components/ui.jsx';
 import { Menu, confirmDialog } from '../components/overlay.jsx';
 import { flagged } from '../lib/flags.js';
+import { autoUpdateText } from '../lib/status.js';
 import { SubForm } from './SubForm.jsx';
 
 const FORMAT = {
@@ -120,7 +121,7 @@ export function SubscriptionDetail({ id }) {
           {s.enabled && s.error && <Notice kind="bad">最近一次下载失败：{s.error}。Surge 中保留的是上次成功下载的节点。</Notice>}
           <div class="kpis">
             <Kpi label="状态" value={!s.enabled ? '已停用' : s.error ? '下载失败' : s.downloaded ? '正常' : '未下载'} icon={s.enabled && s.error ? 'warn' : 'check'}
-              kind={!s.enabled ? '' : s.error ? 'bad' : s.downloaded ? 'ok' : 'warn'} note={s.autoUpdate ? '每天 1:00 自动更新' : '手动更新'} />
+              kind={!s.enabled ? '' : s.error ? 'bad' : s.downloaded ? 'ok' : 'warn'} note={autoUpdateText(s)} />
             <Kpi label="节点" value={s.nodes} unit="个" icon="nodes" note={s.parseErrorCount ? s.parseErrorCount + ' 行无法识别' : formatName(s.format)} noteKind={s.parseErrorCount ? 'warn' : ''} />
             <Kpi label="已用流量" value={usageInfo(s.traffic).ratio == null ? '未知' : Math.round(usageInfo(s.traffic).ratio * 100) + '%'} icon="gauge"
               note={usageInfo(s.traffic).text} kind={usageInfo(s.traffic).level} />
@@ -151,7 +152,7 @@ export function SubscriptionDetail({ id }) {
           <Section title="节点" note="机场返回的原始节点，处理规则执行之前">
             {s.nodeList.length ? <NodeTable nodes={s.nodeList} /> : <div class="panel"><p class="empty-text" style={{ padding: '24px' }}>尚未成功下载，暂无节点。</p></div>}
           </Section>
-          {editing && <SubForm sub={Object.assign({}, s, { sample })} onClose={() => setEditing(false)} />}
+          {editing && <SubForm sub={Object.assign({}, s, { sample })} autoDefault={s.autoUpdateDefault} onClose={() => setEditing(false)} />}
         </>
       );
     }}</Loading>

@@ -1,4 +1,5 @@
 /** 导出报告中各模块共用的说明文案。报告表另有「客户端」列，文案中不写客户端名。 */
+import { cjkJoin } from '../util/text.js';
 
 /** 策略组类型的显示名称；表中没有的类型（客户端自有的类型名）原样显示。 */
 const GROUP_TYPE_NAME = {
@@ -46,4 +47,10 @@ export const REASON = {
   rulesetMissing: '规则集内容不可用，无法转换',
   rulesetDropped: n => '有 ' + n + ' 行规则类型不受支持，已跳过',
   ponte: 'Ponte 设备策略无对应项',
+  /** 分级特性（见 features.js），同类节点合为一条（见 common.js 的 nodeSummary）：n 为节点数，since 为开始支持的版本，what 为特性名称。 */
+  versionParams: (n, since, what) => cjkJoin(n + ' 个节点在', since) + ' 起使用 ' + what + '，更早的版本去掉这些参数照常连接',
+  versionNode: (n, since, what) => cjkJoin(n + ' 个节点在', since) + ' 起提供（' + what + '），更早的版本不包含，引用它们的策略组与规则随之调整',
+  versionUpstream: (n, since) => cjkJoin(n + ' 个节点的前置代理需要', since) + ' 起的版本，更早的版本不包含这些节点',
+  /** 按名称筛选节点的策略组只匹配到分级节点：组按名称动态筛选，照常写出。 */
+  versionRegexGroup: (since, what) => cjkJoin('按名称筛选到的节点都在', since) + ' 起提供（' + what + '），更早的版本中这个策略组没有节点',
 };

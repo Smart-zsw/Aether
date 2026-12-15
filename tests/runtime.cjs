@@ -34,6 +34,9 @@
   const RULES_NETFLIX = 'https://raw.githubusercontent.com/example/surge-rules/release/geosite/netflix.list';
   const S = A.splitSections(readText('tests/fixtures/sample.conf'));
   S.Rule = 'DOMAIN-SET,' + RULES_NETFLIX + ',Proxies\n' + S.Rule;
+  // 规则集之后以 Hysteria2 节点为策略的规则：Quantumult X 的规则段逐行按版本渲染
+  S.Proxy += '\nHY-Q = hysteria2, hq.example.com, 443, password=p, sni=hq.example.com';
+  S.Rule = S.Rule.replace('\n', '\nDOMAIN,hq-only.example.com,HY-Q\n');
   const airportYaml = [
     'proxies:',
     '  - {name: "剩余流量：10 GB", type: trojan, server: info.example.com, port: 443, password: x}',
@@ -160,6 +163,20 @@
       env.httpGets = [];
       await env.asEvent('engine-started');
       ok(env.httpGets.some(o => o.url === AIRPORT), '开启自动更新后，启动时补更已到期的订阅');
+
+      // 跟随全局：全局默认关闭后跟随全局的订阅不补更，单独开启的不受影响
+      await act('auto-update-default', { enabled: false });
+      await save({ uaPreset: 'auto', autoUpdate: null });
+      stale();
+      env.httpGets = [];
+      await env.asEvent('engine-started');
+      ok(!env.httpGets.some(o => o.url === AIRPORT) && subs()[0].autoUpdate === null, '全局默认关闭后，跟随全局的订阅启动时不补更');
+      await save({ uaPreset: 'auto', autoUpdate: true });
+      stale();
+      env.httpGets = [];
+      await env.asEvent('engine-started');
+      ok(env.httpGets.some(o => o.url === AIRPORT), '单独开启自动更新的订阅不受全局默认影响');
+      await act('auto-update-default', { enabled: true });
     },
     async () => {
       // 规则的作用范围与顺序：各订阅的规则作用于机场原名，全局规则作用于加标识后的名称
@@ -193,13 +210,36 @@
       // 其他客户端：配置里的 Aether 地址替换为订阅地址；规则集按客户端转换，只应答当前版本引用到的标识
       const https = base.replace('http://', 'https://');
       const quantumultXConf = (await request(base + 'quantumult-x/Aether.conf')).response;
-      ok(quantumultXConf.status === 200 && !quantumultXConf.body.includes('{{AETHER}}') && quantumultXConf.body.includes(https + 'quantumult-x/Aether-Nodes.txt'), 'Quantumult X 主配置中的资源地址指向订阅地址');
+      ok(quantumultXConf.status === 200 && !/\{\{\/?AETHER\}\}/.test(quantumultXConf.body) && quantumultXConf.body.includes(https + 'quantumult-x/Aether-Nodes.txt'), 'Quantumult X 主配置中的资源地址指向订阅地址');
       const rsUrl = (/(https:\/\/\S+\/rules\/quantumult-x\/d[0-9a-f]+\/[A-Za-z0-9_-]+\.list)/.exec(quantumultXConf.body) || [])[1] || '';
       const rs = (await request(rsUrl.replace('https://', 'http://'))).response;
       eq(rs.body, 'host-suffix, netflix.com, Proxies\nhost, netflix.net, Proxies\nhost-suffix, nflxvideo.net, Proxies\n', 'DOMAIN-SET 按 Quantumult X 写法转换，每行带策略');
       eq((await request(base + 'rules/quantumult-x/d0123456789abcdef/UHJveGllcw.list')).response.status, 404, '当前版本未引用的规则集返回 404');
       const nodes = (await request(base + 'quantumult-x/Aether-Nodes.txt')).response;
       ok(nodes.headers['subscription-userinfo'] && /tag=Nebula \| /.test(nodes.body), 'Quantumult X 节点资源带流量信息');
+      // 按 User-Agent 中的版本渲染：Hysteria2 节点只给 1.9.0 起的版本；不同版本的正文不会因 ETag 互相命中缓存
+      const hy2 = ua => request(base + 'quantumult-x/Aether-Nodes-Hysteria2.txt', { headers: { 'User-Agent': ua } }).then(d => d.response);
+      const h19 = await hy2('Quantumult%20X/1.9.0 (iPhone)'), h18 = await hy2('Quantumult%20X/1.8.0 (iPhone)');
+      ok(/^hysteria2=us1\.example\.com:443, .*tag=Nebula \| /m.test(h19.body) && h18.body === '' && h18.headers.ETag !== h19.headers.ETag, 'Hysteria2 节点只提供给 1.9.0 起的版本');
+      eq((await request(base + 'quantumult-x/Aether-Nodes-Hysteria2.txt', { headers: { 'User-Agent': 'Quantumult%20X/1.8.0', 'If-None-Match': h19.headers.ETag } })).response.status, 200, '其他版本的 ETag 不命中缓存');
+      eq((await request(base + 'quantumult-x/Aether-Nodes-Hysteria2.txt', { headers: { 'User-Agent': 'Quantumult%20X/1.9.5', 'If-None-Match': h19.headers.ETag } })).response.status, 304, '渲染结果相同的版本共用 ETag');
+      // client 参数优先于 User-Agent：主配置中的 Aether 地址都带上规范化后的参数，规则段按同一版本渲染；无效参数忽略
+      const qx = (q, ua) => request(base + 'quantumult-x/Aether.conf' + q, { headers: { 'User-Agent': ua } }).then(d => d.response);
+      const aetherUrls = body => body.split('\n').filter(l => l.startsWith(https)).map(l => l.split(',')[0]);
+      const pinned = await qx('?client=quantumult-x/1.9.0', 'Quantumult%20X/1.8.0');
+      const pinnedUrls = aetherUrls(pinned.body);
+      ok(pinnedUrls.length > 3 && pinnedUrls.every(x => x.endsWith('?client=quantumult-x/1.9.0')) && pinnedUrls.some(x => x.includes('Aether-Nodes-Hysteria2.txt')), 'client 参数优先于 User-Agent，主配置中的资源地址都带上参数');
+      const pull = (await api('clients')).data.targets.find(t => t.id === 'quantumult-x').pull;
+      ok(pull.client === 'Quantumult X 1.9.0' && pull.pinned, '拉取记录注明版本来自地址参数');
+      for (const q of ['?client=quantumult-x/1.9.0%3Cx%3E', '?client=clash/1.9.0', '?client=quantumult-x/v1.9.0']) {
+        const b = (await qx(q, 'Quantumult%20X/1.8.0')).body;
+        ok(!b.includes('?client=') && !b.includes('Hysteria2'), '无效的 client 参数被忽略：' + q);
+      }
+      const segs = [];
+      for (const x of pinnedUrls.filter(x => /\/rules\/quantumult-x\/s/.test(x))) segs.push({ x, r: (await request(x.replace('https://', 'http://'))).response });
+      const seg = segs.find(o => /hq-only\.example\.com/.test(o.r.body));
+      const segOld = seg && (await request(seg.x.split('?')[0].replace('https://', 'http://'), { headers: { 'User-Agent': 'Quantumult%20X/1.8.0' } })).response;
+      ok(seg && segOld.status === 200 && !/hq-only/.test(segOld.body) && segOld.body.trim() && segOld.headers.ETag !== seg.r.headers.ETag, '规则段按版本渲染，ETag 随版本区分');
       eq((await request('http://aether.example.com:8443/aether/WrongToken0123456789abcdefabcdef/clash/Aether.yaml')).response.status, 404, '错误令牌 404');
       for (let i = 0; i < 20; i++) await request('http://aether.example.com:8443/aether/bad' + i + '/x' + i + '.txt', { ip: '198.51.100.9' });
       eq((await request(base + 'clash/Aether.yaml', { ip: '198.51.100.9' })).response.status, 429, '同一来源连续失败后限速');

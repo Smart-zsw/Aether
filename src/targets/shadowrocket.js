@@ -39,7 +39,7 @@ const C = {
 export function buildShadowrocket(model, opts) { return buildSurgeDialect(C, model, opts); }
 
 /** 发布前检查，见 checkSurgeDialect。 */
-export const check = out => checkSurgeDialect(C, out);
+export const check = checkSurgeDialect(C);
 
 /**
  * Shadowrocket 的 [Proxy] 只认一部分 Surge 参数名，以下按在 Shadowrocket 2.2.93 中导入后读取节点 JSON 的实测结果改写：

@@ -3,9 +3,9 @@
  * 各客户端模块的 check 由这些工具组成；Clash 与 Stash 的检查见 clash-format.js。
  */
 import { LAN_RULESET, builtinName, getParam, parseGroupLine, parseProxyLine, parseRule } from '../surge/parse.js';
-import { CONTROL_CHAR, isComment, lines } from '../util/text.js';
+import { CONTROL_CHAR, isComment, lines, listFew } from '../util/text.js';
 import { decodeBase64 } from '../util/base64.js';
-import { AETHER, isRulesetRule, parseRulesetId } from './common.js';
+import { AETHER, AETHER_END, isRulesetRule, parseRulesetId } from './common.js';
 import { RULESET_PATH, convertRuleset, parseQuantumultXRule, rulesetRowError } from './rules.js';
 
 export const UNREADABLE = '有无法读回的行';
@@ -20,14 +20,37 @@ export function issues() {
       const l = m.get(kind);
       if (!l.includes(example)) l.push(example);
     },
-    list: () => Array.from(m, ([kind, ex]) => kind + '：' + ex.slice(0, 3).join('、') + (ex.length > 3 ? ' 等 ' + ex.length + ' 处' : '')),
+    list: () => Array.from(m, ([kind, ex]) => kind + '：' + listFew(ex, ' 等 ' + ex.length + ' 处')),
   };
 }
 
+/** CONTROL_CHAR 中除换行以外的字符：整段文本先判断一次，含有时才逐行定位。 */
+const CONTROL_IN_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+
 /** 含有控制字符（见 CONTROL_CHAR，包括 CR）的行写进问题；where 为问题前缀（如「节点资源」）。 */
 export function controlChars(text, bad, where = '') {
-  String(text || '').split('\n').forEach((ln, i) => { if (CONTROL_CHAR.test(ln)) bad.add(where + '含有控制字符', lineNo(i + 1)); });
+  const t = String(text || '');
+  if (!CONTROL_IN_TEXT.test(t)) return;
+  t.split('\n').forEach((ln, i) => { if (CONTROL_CHAR.test(ln)) bad.add(where + '含有控制字符', lineNo(i + 1)); });
 }
+
+/**
+ * 控制字符检查（见 controlChars），用作 splitCheck 的逐行检查：正文，以及 extra 中的附属文件
+ * （where(附属文件 id) 为问题前缀；未提供时不检查附属文件）。返回问题列表。
+ */
+export function controlCheck(out, where) {
+  const bad = issues();
+  controlChars(out.text, bad);
+  if (where) for (const [id, t] of Object.entries(out.extra || {})) controlChars(t, bad, where(id));
+  return bad.list();
+}
+
+/**
+ * 分成两部分的发布前检查：lines(生成结果) 为与上下文无关的逐行检查（如控制字符、单行格式），each(生成结果) 为跨行检查
+ * （名称引用、计数、必需的规则等）。返回完整的检查 check(生成结果)，并带上这两部分：发布前逐个版本区间检查时，
+ * 逐行检查对整份原文只做一次（见 check.js 的 selfCheck）。
+ */
+export const splitCheck = (lines, each) => Object.assign(out => lines(out).concat(each(out)), { lines, each });
 
 /** 逐行读取配置：each(段名, 行, 行号)。段名为所在 [段] 的名称，不在任何段中的行为空；跳过段标题、空行与注释。 */
 export function eachLine(text, each) {
@@ -73,7 +96,7 @@ export const isRemoteUrl = u => /^https?:\/\/[^\s/]+\S*$/i.test(u);
  */
 export function resolveRuleset(url, fmts, rs) {
   if (isRemoteUrl(url)) return { fmt: null, rows: null, policy: null };
-  const m = url.startsWith(AETHER) ? RULESET_PATH.exec(url.slice(AETHER.length)) : null;
+  const m = url.startsWith(AETHER) && url.endsWith(AETHER_END) ? RULESET_PATH.exec(url.slice(AETHER.length, -AETHER_END.length)) : null;
   if (!m || !fmts.includes(m[1]) || !rs || !rs.allow.includes(m[2])) return null;
   const [, fmt, id, pol64] = m;
   const policy = pol64 ? decodeBase64(pol64) : null;
@@ -115,16 +138,18 @@ const GROUP_POLICY_PARAMS = new Set(['default', 'underlying-proxy']);
 const isSubnetType = t => t === 'subnet' || t === 'ssid';
 
 /**
- * Surge 写法配置（Surge、Shadowrocket、Surfboard）的回读检查。spec：
+ * Surge 写法配置（Surge、Shadowrocket、Surfboard）的回读检查，返回 check(生成结果)（逐行检查为 controlCheck，见 splitCheck）。spec：
  *   builtins、policyOk(名称)：内置策略名与其他可用的策略写法（见 nameTable）；upstream：节点前置代理的参数名；
  *   groupTypes：可用的策略组类型；ruleOk(规则)：规则类型与写法是否受支持（null 表示不检查）；
  *   rulesetFmts：可引用的 Aether 规则集格式；localSets：可以引用 LAN、SYSTEM 与 [Ruleset 名称] 段中的内联规则集。
  * [Proxy]、[Proxy Group]、[Rule] 的每一行都须能读回；策略组成员、前置代理、subnet / ssid 组的默认策略与条件策略、规则的策略须已定义；
  * subnet / ssid 以外的策略组须有成员；WireGuard 节点引用的 [WireGuard 段名] 须存在；节点数、策略组数与生成时一致；有 FINAL。
  */
-export function checkSurgeFormat(out, spec) {
+export const checkSurgeFormat = spec => splitCheck(controlCheck, out => surgeFormatRefs(out, spec));
+
+/** checkSurgeFormat 的跨行检查。 */
+function surgeFormatRefs(out, spec) {
   const bad = issues();
-  controlChars(out.text, bad);
   const names = nameTable(spec.builtins, spec.policyOk);
   const sections = sectionNames(out.text);
   let nodes = 0, groups = 0, final = false;

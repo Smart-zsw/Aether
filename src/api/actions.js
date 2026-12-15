@@ -28,7 +28,7 @@ function syncResult(r, okText, data) {
   return { ok: true, message: okText, data };
 }
 
-/** 校验订阅设置。existing 为正在编辑的订阅（新增时为 null）。 */
+/** 校验订阅设置。existing 为正在编辑的订阅（新增时为 null）。autoUpdate 为 true、false，其他值表示跟随全局默认（null）。 */
 function readSub(f, existing) {
   const name = str(f.name);
   const url = str(f.url);
@@ -50,7 +50,7 @@ function readSub(f, existing) {
   }
   return {
     name, url, uaPreset, ua: uaPreset === CUSTOM_UA ? ua : '', tag, manual: readManual(f),
-    autoUpdate: f.autoUpdate !== false, enabled: f.enabled !== false,
+    autoUpdate: typeof f.autoUpdate === 'boolean' ? f.autoUpdate : null, enabled: f.enabled !== false,
   };
 }
 
@@ -227,6 +227,13 @@ const ACTIONS = {
     saveSettings(st);
     const x = await regenerate(args, 'manual', { full: true, manual: true });
     return { ok: !x.failed, message: (st.exportSecrets ? '已开启' : '已关闭') + '含私钥节点的导出' + regenNote(x) };
+  },
+  async 'auto-update-default'(args, f) {
+    const st = loadSettings();
+    st.autoUpdateDefault = f.enabled === true;
+    saveSettings(st);
+    const text = (st.autoUpdateDefault ? '已开启' : '已关闭') + '订阅默认每日自动更新';
+    return { ok: true, message: text, log: ['订阅', text] };
   },
   async 'totp-begin'(args) {
     const st = loadSettings();

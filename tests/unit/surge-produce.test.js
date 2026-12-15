@@ -32,7 +32,7 @@ test('链接 → Surge 写法 → 节点：等价', () => {
   const r = parseSubscription(SAMPLE_LINKS.join('\n'));
   assert.equal(r.errors.length, 0, JSON.stringify(r.errors));
   for (const n of r.nodes) {
-    const out = nodeToSurge(n, { clientFingerprint: true, ech: true });
+    const out = nodeToSurge(n, { features: new Set(['tls-fingerprint', 'ech']) });
     assert.ok(out.out, n.name + '：' + out.skip);
     const back = normalizeNode(parseSurgeLine(out.out));
     assert.deepEqual(strip(back), strip(n), n.name + ' → ' + out.out);

@@ -1,9 +1,9 @@
 /**
- * 管理页中的设置：订阅令牌、是否导出含私钥的节点、全局处理规则、公网管理入口与两步验证。
+ * 管理页中的设置：订阅令牌、是否导出含私钥的节点、订阅默认是否每日自动更新、全局处理规则、公网管理入口与两步验证。
  */
 import { K, parseJson, sraw, swrite, randomToken, now } from './env.js';
 
-const defaults = () => ({ token: '', exportSecrets: false, globalOps: [] });
+const defaults = () => ({ token: '', exportSecrets: false, autoUpdateDefault: true, globalOps: [] });
 
 const parse = raw => Object.assign(defaults(), parseJson(raw) || {});
 

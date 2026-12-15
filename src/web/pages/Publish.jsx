@@ -75,16 +75,17 @@ export function Publish() {
               <Kpi label="当前版本" value={text} icon="publish" kind={kind} note={d.forced ? '强制发布' : d.at ? dateTime(d.at) : '—'} noteKind={d.forced ? 'warn' : ''} />
               <Kpi label="发布时间" value={d.at ? ago(d.at) : '—'} icon="clock" note={d.lastRunAt ? '最近检查：' + (WHY[d.why] || d.why) + '，' + ago(d.lastRunAt) : '尚未检查'} />
               <Kpi label={titles.surge + ' 配置'} value={c ? c.surge.nodes : '—'} unit="个节点" icon="nodes" note={c ? '策略组 ' + c.surge.groups + '，规则 ' + c.surge.rules : ''} />
-              <Kpi label={titles.clash + ' 最低内核'} value={(c && c.clash.minCore) || '—'} icon="server" note="mihomo" />
+              <Kpi label={titles.clash + ' 最低内核'} value={(c && c.clash.minCore) || '—'} icon="server" note={d.features.clash ? 'mihomo；部分节点需要更高版本' : 'mihomo'} />
             </div>
             {c && (
-              <Section title="各客户端内容">
+              <Section title="各客户端内容" note="节点数按最新版本计；「按版本启用」的特性只提供给达到该版本的客户端，更早的版本自动忽略">
                 <div class="panel table-wrap">
                   <table class="table">
-                    <thead><tr><th>客户端</th><th class="num">节点</th><th class="num">策略组</th><th class="num">规则</th><th class="num hide-narrow">规则集</th></tr></thead>
+                    <thead><tr><th>客户端</th><th class="num">节点</th><th class="num">策略组</th><th class="num">规则</th><th class="num hide-narrow">规则集</th><th>按版本启用</th></tr></thead>
                     <tbody>
                       {Object.keys(titles).filter(id => c[id]).map(id => (
-                        <tr key={id}><td>{titles[id]}</td><td class="num">{num(c[id].nodes)}</td><td class="num">{num(c[id].groups)}</td><td class="num">{num(c[id].rules)}</td><td class="num hide-narrow">{num(c[id].rulesets)}</td></tr>
+                        <tr key={id}><td>{titles[id]}</td><td class="num">{num(c[id].nodes)}</td><td class="num">{num(c[id].groups)}</td><td class="num">{num(c[id].rules)}</td><td class="num hide-narrow">{num(c[id].rulesets)}</td>
+                          <td class="muted small">{(d.features[id] || []).map(f => f.title + (f.since ? '（' + f.since + ' 起）' : '')).join('、') || '—'}</td></tr>
                       ))}
                     </tbody>
                   </table>

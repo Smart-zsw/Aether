@@ -1,7 +1,8 @@
 /**
- * 客户端注册表：每个订阅文件一项。id 是发布内容 cur.body 的键；非附属项的 id 同时是订阅地址中的目录名与计数 counts.byTarget 的键。
+ * 客户端注册表：每个订阅文件一项。id 是发布内容 cur.body 的键；非附属项的 id 同时是订阅地址中的目录名、计数 counts.byTarget 与能力表（features.js）的键。
  * file 为订阅地址中的路径（<目录>/<文件名>）；body(cur, ctx) 返回应答正文（ctx = {url: 本文件的完整订阅地址}），未提供时为 cur.body[id]。
- * aux 为所属客户端的 id：附属文件由所属客户端一并生成，不在客户端列表中单独展示，拉取记录算在所属客户端上。
+ * aux 为所属客户端的 id：附属文件由所属客户端一并生成，不在客户端列表中单独展示，拉取记录与版本识别都按所属客户端。
+ * 正文可带版本区间标记，应答时按所属客户端的版本渲染（订阅地址的 client 参数或 User-Agent，见 serve.js）。
  */
 const enc = encodeURIComponent;
 const TEXT = 'text/plain; charset=utf-8';
@@ -38,7 +39,7 @@ export const TARGETS = [
   },
   {
     id: 'quantumult-x', file: 'quantumult-x/Aether.conf', title: 'Quantumult X',
-    desc: '主配置包含策略组、DNS，以及第一个规则集之前的规则与 final；节点与其余规则为远程资源，随 Surge 自动更新，策略组变化时需重新下载主配置',
+    desc: '主配置包含策略组、DNS，以及第一个规则集之前的规则与 final；节点与其余规则为远程资源，随 Surge 自动更新；策略组变化或 Quantumult X 升级后需重新下载主配置',
     contentType: TEXT,
   },
   {
@@ -56,7 +57,8 @@ export const TARGETS = [
     id: 'universal', file: 'universal/Aether.txt', title: '通用订阅', desc: 'Base64 编码的节点链接，仅包含节点，适用于只导入节点的客户端与路由器插件',
     contentType: TEXT,
   },
-  // Hysteria2 节点单独成一份资源：Quantumult X 1.9.0 起才支持 Hysteria2，更早的版本遇到其中一行就把整份资源判为无效
+  // Hysteria2 节点单独成一份资源：Quantumult X 1.9.0 起才支持 Hysteria2，更早的版本遇到其中一行就把整份资源判为无效。
+  // 客户端的版本同时决定主配置中是否引用这份资源，以及引用 Hysteria2 节点的策略组、规则与 final 的写法
   { id: 'quantumult-x-nodes', aux: 'quantumult-x', file: 'quantumult-x/Aether-Nodes.txt', title: 'Quantumult X 节点', contentType: TEXT },
   { id: 'quantumult-x-nodes-hysteria2', aux: 'quantumult-x', file: 'quantumult-x/Aether-Nodes-Hysteria2.txt', title: 'Quantumult X Hysteria2 节点', contentType: TEXT },
 ];
@@ -75,7 +77,7 @@ export const fileOf = id => byId(id).file;
 
 export function targetByFile(file) { return TARGETS.find(t => t.file === file) || null; }
 
-/** 应答正文。 */
+/** 应答正文（带版本区间标记）。 */
 export function bodyOf(id, cur, ctx) {
   const t = byId(id);
   return t.body ? t.body(cur, ctx) : cur.body[id];

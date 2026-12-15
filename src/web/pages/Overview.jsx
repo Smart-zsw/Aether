@@ -84,7 +84,8 @@ export function Overview() {
                 note={d.pipeline.error ? '写入失败' : d.pipeline.skipped ? d.pipeline.skipped + ' 个 Surge 不支持' : '已写入当前配置的 [Proxy]'} noteKind={d.pipeline.error ? 'bad' : ''} />
               <Kpi label="客户端配置" value={pubText} icon="publish" kind={pubKind === 'ok' ? 'ok' : pubKind} href={href('publish')}
                 note={d.publish.at ? ago(d.publish.at) + '发布' : '尚未发布'} noteKind={pubKind === 'ok' ? '' : pubKind} />
-              <Kpi label="下次自动更新" value="1:00" unit="每天" icon="calendar" note={nextDaily(d.nextDailyAt)} />
+              {d.autoUpdating ? <Kpi label="下次自动更新" value="1:00" unit="每天" icon="calendar" note={nextDaily(d.nextDailyAt)} />
+                : <Kpi label="下次自动更新" value="未开启" icon="calendar" note="没有开启自动更新的订阅" />}
             </div>
             <section class="panel flow-card">
               <FlowDiagram data={d} />
@@ -92,7 +93,7 @@ export function Overview() {
             <div class="two-col">
               <Section title="机场订阅" note="流量用量与到期时间" actions={<a class="small" href={href('subscriptions')}>管理全部</a>}>
                 {d.subs.length ? <div class="health-list">{d.subs.map(s => <SubHealth key={s.id} s={s} />)}</div>
-                  : <div class="panel"><Empty title="还没有机场订阅" action={<a class="btn btn-primary" href={href('subscriptions', { add: '' })}><Icon name="plus" />添加订阅</a>}>添加后，节点会加上前缀写入 Surge，并每天自动更新。</Empty></div>}
+                  : <div class="panel"><Empty title="还没有机场订阅" action={<a class="btn btn-primary" href={href('subscriptions', { add: '' })}><Icon name="plus" />添加订阅</a>}>{'添加后，节点会加上前缀写入 Surge' + (d.autoUpdateDefault ? '，并每天自动更新。' : '。')}</Empty></div>}
               </Section>
               <Section title="客户端订阅" note="复制链接或扫码导入" actions={<a class="small" href={href('clients')}>全部</a>}>
                 {d.targets.some(t => t.url) ? <div class="mini-list">{d.targets.filter(t => t.url).map(t => <ClientMini key={t.id} t={t} />)}</div>

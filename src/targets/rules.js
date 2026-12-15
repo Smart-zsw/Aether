@@ -5,6 +5,7 @@
 import { LAN_RULESET, LOGICAL, parseDomainSetText, parseRule, parseRulesetText } from '../surge/parse.js';
 import { CONTROL_CHAR, toAsciiDomain } from '../util/text.js';
 import { isRulesetRule } from './common.js';
+import { requiredOf } from './features.js';
 
 const lower = s => String(s).toLowerCase();
 /** 规则是否带 no-resolve 修饰符。 */
@@ -171,7 +172,7 @@ export function clashExpr(r, ctx, negated = false) {
     case 'DOMAIN': case 'DOMAIN-SUFFIX': case 'DOMAIN-KEYWORD':
       return t + ',' + toAsciiDomain(r.value);
     case 'DOMAIN-WILDCARD':
-      ctx.minCore('1.19.12');
+      ctx.minCore(requiredOf('clash', 'domain-wildcard'));
       return t + ',' + toAsciiDomain(r.value);
     case 'IP-CIDR': case 'IP-CIDR6':
       return t + ',' + withMask(r.value) + nr;
@@ -284,8 +285,15 @@ export function rulesetItems(src, resolve) {
   return { list, nested, missing };
 }
 
-/** Aether 提供的规则集格式名（规则集地址 rules/<格式>/… 中的一段）。 */
-export const RULESET_FORMATS = ['surfboard', 'shadowrocket', 'loon', 'loon-no-resolve', 'quantumult-x'].concat(PROVIDER_KINDS.map(k => 'stash-' + k));
+/**
+ * Aether 提供的规则集格式（规则集地址 rules/<格式>/… 中的一段）→ 使用它的客户端（注册表 id）：规则集应答按这个客户端的版本渲染（见 serve.js）。
+ */
+export const RULESET_CLIENT = Object.assign(
+  { surfboard: 'surfboard', shadowrocket: 'shadowrocket', loon: 'loon', 'loon-no-resolve': 'loon', 'quantumult-x': 'quantumult-x' },
+  Object.fromEntries(PROVIDER_KINDS.map(k => ['stash-' + k, 'stash'])));
+
+/** Aether 提供的规则集格式名。 */
+export const RULESET_FORMATS = Object.keys(RULESET_CLIENT);
 
 /** 规则集地址中订阅地址公共部分之后的一段：rules/<格式>/<标识>[/<策略>].list，策略为 URL 安全的 Base64（Quantumult X 的规则每行都带策略）。 */
 export const RULESET_PATH = new RegExp('^rules/(' + RULESET_FORMATS.join('|') + ')/([a-z0-9]+)(?:/([A-Za-z0-9_-]+))?\\.list$');

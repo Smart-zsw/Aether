@@ -149,12 +149,12 @@ export function buildSurgeDialect(C, model, opts = {}) {
 }
 
 /**
- * 按能力表 C 的发布前检查（见 checkSurgeFormat）：策略组类型为 C.groupTypes 中的写法，规则按 SURGE_DIALECT 的能力检查，
+ * 按能力表 C 的发布前检查 check(生成结果)（见 checkSurgeFormat）：策略组类型为 C.groupTypes 中的写法，规则按 SURGE_DIALECT 的能力检查，
  * 规则集地址为 http(s) 原地址或本客户端格式的 Aether 规则集地址。
  */
-export function checkSurgeDialect(C, out) {
+export function checkSurgeDialect(C) {
   const groupTypes = new Set(Object.values(C.groupTypes).concat(C.persistentLoadBalance ? ['load-balance'] : []));
-  return checkSurgeFormat(out, { builtins: C.reserved, upstream: C.upstreamParam || 'underlying-proxy', groupTypes,
+  return checkSurgeFormat({ builtins: C.reserved, upstream: C.upstreamParam || 'underlying-proxy', groupTypes,
     ruleOk: r => surgeDialectRuleOk(SURGE_DIALECT[C.id], r), rulesetFmts: [C.id], localSets: false });
 }
 

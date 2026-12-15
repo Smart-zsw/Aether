@@ -6,8 +6,10 @@
 import { K, bumpStamp, ctEq, freshStamps, hdr, now, sread, swrite } from '../runtime/env.js';
 import { readSettings } from '../runtime/settings.js';
 import { bodyOf, targetByFile } from '../targets/registry.js';
-import { AETHER, parseRulesetId } from '../targets/common.js';
-import { RULESET_PATH, convertRuleset } from '../targets/rules.js';
+import { clientOf, fromParam, versionFor } from '../targets/features.js';
+import { renderFor, renderKey } from '../targets/gates.js';
+import { AETHER, AETHER_END, parseRulesetId } from '../targets/common.js';
+import { RULESET_CLIENT, RULESET_PATH, convertRuleset } from '../targets/rules.js';
 import { LAN_RULESET } from '../surge/parse.js';
 import { decodeBase64 } from '../util/base64.js';
 import { hash } from '../util/text.js';
@@ -75,23 +77,39 @@ export function recordFail(ip) {
 
 
 /**
- * 由 Aether 转换后提供的规则集：远程规则集读取采集时保存的缓存并按客户端转换；内联规则集、LAN 与规则段取自发布内容。
- * 只应答当前发布版本中引用到的标识。返回 {status, body, etag} 或 null（不存在）。
+ * 由 client 参数得到版本时（见 features.js 的 clientOf），应答中 Aether 地址要带上的查询串（规范化后的写法，如「?client=quantumult-x/1.9.0」），
+ * 让主配置引用的资源按同一个版本渲染；否则为空。id 为客户端 id。
  */
-function rulesetBody(rs, m) {
+export const clientQuery = (id, client) => fromParam(client) ? '?client=' + id + '/' + client.version : '';
+
+/**
+ * 按版本 version 渲染的正文：key 为 ETag 中区分版本的部分（版本达到的门槛，见 renderKey），text() 给出渲染后的正文，
+ * 只在需要应答正文时调用。raw() 给出带标记的正文；gates 为其中的门槛（发布时记下，见 publish.js 的 pack），没有门槛时不渲染。
+ */
+function versioned(raw, gates, version) {
+  return { key: renderKey(gates, version), text: () => gates ? renderFor(raw(), version) : raw() };
+}
+
+/**
+ * 由 Aether 转换后提供的规则集：远程规则集读取采集时保存的缓存并按客户端转换；内联规则集、LAN 与规则段取自发布内容。
+ * 规则段可带版本区间标记，按 version 渲染（见 versioned），ETag 带上版本达到的门槛。
+ * 只应答当前发布版本中引用到的标识。返回 {status, body(), etag} 或 null（不存在）。
+ */
+function rulesetBody(cur, m, version) {
   const [, fmt, id, pol64] = m;
-  const ref = parseRulesetId(id);
+  const rs = cur.rs, ref = parseRulesetId(id);
   if (!ref || !rs.allow.includes(id)) return null;
   if (ref.kind === 'segment') {
-    const text = rs.segs[id];
-    return text == null ? null : { status: 200, body: text, etag: hash(id) };
+    if (rs.segs[id] == null) return null;
+    const v = versioned(() => rs.segs[id], cur.gates.segs[id], version);
+    return { status: 200, body: v.text, etag: hash(id + '|' + v.key) };
   }
   let src;
   if (ref.kind === 'lan') src = { text: LAN_RULESET, domainSet: false };
   else if (ref.kind === 'inline') src = { text: rs.inline[id], domainSet: false };
   else {
     const c = sread(K.cache + ref.hash);
-    if (!c || c.text == null) return { status: 503, body: '规则集内容暂不可用', etag: '' };
+    if (!c || c.text == null) return { status: 503, body: () => '规则集内容暂不可用', etag: '' };
     src = { text: c.text, domainSet: ref.domainSet };
   }
   if (src.text == null) return null;
@@ -100,7 +118,7 @@ function rulesetBody(rs, m) {
   const resolve = url => { const c = sread(K.cache + hash(url)); return c && c.text != null ? c.text : null; };
   const conv = convertRuleset(fmt, src, { policy, resolve });
   const body = conv.lines.join('\n') + '\n';
-  return { status: 200, body, etag: hash(body) };
+  return { status: 200, body: () => body, etag: hash(body) };
 }
 
 /**
@@ -109,6 +127,10 @@ function rulesetBody(rs, m) {
  * 未能发布包括：其他任务持有锁、未通过校验、出错，以及当前版本在同样的配置上已经失败过（这时跳过生成，等配置变化或定时任务、事件重试）。
  * 令牌错误时只有路径不是订阅文件或规则集地址的请求计入失败次数：更换令牌后，已导入旧地址的客户端会集中请求大量旧规则集地址，
  * 计入会让这些设备所在的来源被限速，连新地址也无法拉取。
+ * 订阅文件与规则段按所属客户端（规则集为其格式所属的客户端，见 rules.js 的 RULESET_CLIENT）的版本渲染：订阅地址带有效的 client 参数时
+ * 以参数为准，否则从 User-Agent 识别（见 features.js 的 clientOf、versionFor）。以参数为准时，正文中的 Aether 地址与托管配置自身的地址
+ * 都带上规范化后的参数（见 clientQuery），引用的资源按同一个版本渲染。拉取记录保存版本与版本的来源。
+ * ETag 由发布内容、地址与版本达到的门槛决定，先于正文算出：命中缓存（304）与 HEAD 请求都不生成正文。
  */
 export async function serveSub(args, req, u, regenerate) {
   const h = req.headers || {};
@@ -132,20 +154,26 @@ export async function serveSub(args, req, u, regenerate) {
     cur = sread(K.cur);
     if (!cur || cur.version !== VERSION) return respond(503, '正在更新，请稍后重试', { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
   }
+  const ua = String(hdr(h, 'user-agent') || '');
   if (rm) {
-    const r = cur && rulesetBody(cur.rs, rm);
+    const owner = RULESET_CLIENT[rm[1]];
+    const r = cur && rulesetBody(cur, rm, versionFor(owner, clientOf(owner, ua, u.query.client)));
     if (!r) return respond(404, 'Not Found', { 'Content-Type': 'text/plain' });
     const headers = { 'Content-Type': 'text/plain; charset=utf-8' };
-    if (r.status !== 200) return respond(r.status, r.body, Object.assign(headers, { 'Retry-After': '3600' }));
+    if (r.status !== 200) return respond(r.status, r.body(), Object.assign(headers, { 'Retry-After': '3600' }));
     headers.ETag = '"' + r.etag + '"';
     if (String(hdr(h, 'if-none-match') || '') === headers.ETag) return respond(304, '', headers);
-    return respond(200, method === 'HEAD' ? '' : r.body, headers);
+    return respond(200, method === 'HEAD' ? '' : r.body(), headers);
   }
   if (!cur) { await regenerate(args, 'first-request', { onRequest: true }); cur = sread(K.cur); }
   if (!cur) return respond(503, '配置尚未生成，请稍后重试', { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
-  const body = bodyOf(target.id, cur, { url: base + target.file }).split(AETHER).join(base);
-  // 正文完全由发布内容（cur.hash）、目标类型与订阅地址决定
-  const etag = '"' + hash(cur.hash + '|' + target.id + '|' + base) + '"';
+  const owner = target.aux || target.id;
+  const client = clientOf(owner, ua, u.query.client), q = clientQuery(owner, client);
+  // 订阅地址公共部分之后的 path 的完整地址，带上 client 参数
+  const urlFor = path => base + path + q;
+  const body = versioned(() => bodyOf(target.id, cur, { url: urlFor(target.file) }), cur.gates.body[target.id], versionFor(owner, client));
+  // 渲染后的正文完全由发布内容（cur.hash）、目标类型、订阅地址、client 参数与版本达到的门槛决定，渲染结果不同的版本不会互相命中缓存
+  const etag = '"' + hash(cur.hash + '|' + target.id + '|' + base + q + '|' + body.key) + '"';
   const name = target.file.split('/').pop();
   const headers = Object.assign({
     'Content-Type': target.contentType,
@@ -154,9 +182,10 @@ export async function serveSub(args, req, u, regenerate) {
   }, target.headers || {});
   if (cur.userinfo) headers['subscription-userinfo'] = cur.userinfo;
   const pulls = sread(K.pulls) || {};
-  pulls[target.aux || target.id] = { at: now(), ip, ua: String(hdr(h, 'user-agent') || '').slice(0, 120) };
+  pulls[owner] = { at: now(), ip, ua: ua.slice(0, 120), client };
   swrite(K.pulls, pulls);
   if (String(hdr(h, 'if-none-match') || '') === etag) return respond(304, '', headers);
-  return respond(200, method === 'HEAD' ? '' : body, headers);
+  if (method === 'HEAD') return respond(200, '', headers);
+  return respond(200, body.text().split(AETHER).join(base).split(AETHER_END).join(q), headers);
 }
 

@@ -8,6 +8,7 @@ import { bool, lines, toAsciiDomain } from '../util/text.js';
 import { checkYaml, j } from '../util/yaml.js';
 import { hasNr } from './rules.js';
 import { REASON } from './reason.js';
+import { controlChars, issues, splitCheck } from './readback.js';
 import {
   dnsServers, eachRule, encryptedDns, groupPolicies, groupTiming, hostEntries, isRulesetRule, reportGroup, rulesetNames, shortRule,
   uniqueNamer,
@@ -32,11 +33,12 @@ export function clashProxies(model, exported, outs, names, policy, target) {
 
 /**
  * 策略组设置了前置代理时，组内每个节点复制一份经前置代理连接的副本，名为「节点名（经 前置名）」，两者都用输出名称；
- * 同一节点与前置的组合只复制一次，副本追加在 proxies 末尾。返回 (成员输出名列表, 前置输出名) → 替换后的成员列表。
+ * 同一节点与前置的组合只复制一次，副本追加在 proxies 末尾。返回 (成员输出名列表, 前置输出名) → 替换后的成员列表，
+ * 其 copies 为副本名 → 原节点名。
  */
 export function clashViaCopier(proxies, names) {
-  const byName = new Map(proxies.map(o => [o.name, o])), made = new Map();
-  return (members, via) => members.map(m => {
+  const byName = new Map(proxies.map(o => [o.name, o])), made = new Map(), copies = new Map();
+  const of = (members, via) => members.map(m => {
     const base = byName.get(m);
     if (!base) return m;
     const key = m + '\n' + via;
@@ -44,9 +46,12 @@ export function clashViaCopier(proxies, names) {
       const name = names.fresh(m + '（经 ' + via + '）');
       proxies.push(Object.assign(JSON.parse(JSON.stringify(base)), { name, 'dialer-proxy': via }));
       made.set(key, name);
+      copies.set(name, m);
     }
     return made.get(key);
   });
+  of.copies = copies;
+  return of;
 }
 
 const GROUP_TYPES = { select: 'select', 'url-test': 'url-test', fallback: 'fallback', 'load-balance': 'load-balance', smart: 'url-test' };
@@ -142,25 +147,27 @@ export function clashNestedRuleset(providersOf, nrInline) {
 /**
  * rules：规则集引用按 providersOf 拆成的 provider 逐个写出；其余规则由 expr(规则, ctx) 转换，no-resolve 放在策略之后，
  * OR 中有子规则被舍弃（ctx.partial）时写进报告。末尾为 MATCH（FINAL 的策略，没有时为 DIRECT）。
+ * 返回 [{line, policy, final}]：line 为规则，policy 为它的策略，final 只在 MATCH 上为 true。
  */
 export function clashRules(model, target, policy, expr, ctx, providersOf) {
   const rep = model.report, rules = [];
   const skip = (r, reason) => rep.rules.push({ item: shortRule(r), target, reason });
+  const add = (line, pol) => rules.push({ line, policy: pol, final: false });
   const final = eachRule(model, target, policy, (r, pol) => {
     if (isRulesetRule(r)) {
       const list = providersOf(r);
       if (!list) return skip(r, REASON.rulesetMissing);
-      for (const x of list) { const p = providerRule(r, x); rules.push(p.expr + ',' + pol + (p.nr ? ',no-resolve' : '')); }
+      for (const x of list) { const p = providerRule(r, x); add(p.expr + ',' + pol + (p.nr ? ',no-resolve' : ''), pol); }
       return;
     }
     ctx.partial = false;
     const e = expr(r, ctx);
     if (e === null) return skip(r, REASON.unsupportedRule);
     if (ctx.partial) rep.approx.push({ item: shortRule(r), target, reason: REASON.orPartial });
-    if (LOGICAL[r.type]) rules.push(e + ',' + pol);
-    else { const m = /^(.*?)(,no-resolve)?$/.exec(e); rules.push(m[1] + ',' + pol + (m[2] || '')); }
+    if (LOGICAL[r.type]) add(e + ',' + pol, pol);
+    else { const m = /^(.*?)(,no-resolve)?$/.exec(e); add(m[1] + ',' + pol + (m[2] || ''), pol); }
   });
-  rules.push('MATCH,' + (final || 'DIRECT'));
+  rules.push({ line: 'MATCH,' + (final || 'DIRECT'), policy: final || 'DIRECT', final: true });
   return rules;
 }
 
@@ -206,13 +213,18 @@ export function clashDns(model, ipv6, target) {
   return { dns, hosts };
 }
 
+/** proxies、groups、rules 中一个条目的行。 */
+export const clashItem = v => '  - ' + j(v);
+
 /**
  * Clash 格式配置 → YAML 文本。doc：{head: [[键, 值]], profile?, sniffer?, dns, hosts, proxies, groups, providers, rules}，
- * profile、sniffer 没有时不写。opts.header 为开头的注释行；opts.inlineProviders 表示 rule-providers 为 inline 写法
+ * profile、sniffer 没有时不写。proxies、groups、rules 的条目都写成一行（见 clashItem）；条目也可以是已写好的行的列表，
+ * 用于按版本区间写出多行（见 gates.js）。opts.header 为开头的注释行；opts.inlineProviders 表示 rule-providers 为 inline 写法
  * （{behavior, payload}，payload 逐行写出），否则每个 provider 写成一行对象（{behavior, format, url, interval}）。
  */
 export function clashYaml(doc, opts) {
   const out = opts.header.slice();
+  const item = x => Array.isArray(x) ? out.push(...x) : out.push(clashItem(x));
   for (const [k, v] of doc.head) out.push(k + ': ' + j(v));
   if (doc.profile) out.push('profile: ' + j(doc.profile));
   if (doc.sniffer) out.push('sniffer: ' + j(doc.sniffer));
@@ -220,10 +232,10 @@ export function clashYaml(doc, opts) {
   if (Object.keys(doc.hosts).length) out.push('hosts: ' + j(doc.hosts));
   out.push('proxies:');
   if (!doc.proxies.length) out.push('  []');
-  for (const p of doc.proxies) out.push('  - ' + j(p));
+  doc.proxies.forEach(item);
   out.push('proxy-groups:');
   if (!doc.groups.length) out.push('  []');
-  for (const g of doc.groups) out.push('  - ' + j(g));
+  doc.groups.forEach(item);
   const pk = Object.keys(doc.providers);
   if (pk.length) {
     out.push('rule-providers:');
@@ -235,29 +247,41 @@ export function clashYaml(doc, opts) {
     }
   }
   out.push('rules:');
-  for (const r of doc.rules) out.push('  - ' + j(r));
+  doc.rules.forEach(item);
   out.push('');
   return out.join('\n');
 }
 
+/** JSON 值，无法读取时为 undefined。 */
+const json = s => { try { return JSON.parse(s); } catch (e) { return undefined; } };
+
+/** rule-providers 中的名称行。 */
+const PROVIDER_NAME = /^ {2}("(?:[^"\\]|\\.)*"):/gm;
+
 /**
  * 引用检查：策略组成员、ssid-policy、节点的 dialer-proxy 与规则的策略须为已定义的节点、策略组或保留名（reserved），
- * 规则引用的规则集须已定义。按生成时的写法逐行读取，返回未定义的名称。
+ * 规则引用的规则集须已定义。按生成时的写法读取：rule-providers 段（规则集内容逐行写在其中）只取名称，其余逐行读取。返回未定义的名称。
  */
 function undefinedRefs(text, reserved) {
-  const defined = new Set(reserved), providers = new Set(), refs = [], rules = [];
+  const defined = new Set(reserved), refs = [], rules = [];
+  const start = text.indexOf('\nrule-providers:\n'), end = start < 0 ? -1 : text.indexOf('\nrules:\n', start);
+  const section = start < 0 ? '' : text.slice(start, end < 0 ? text.length : end);
+  const providers = new Set(Array.from(section.matchAll(PROVIDER_NAME), m => json(m[1])));
   let sec = '';
-  for (const ln of lines(text)) {
+  for (const ln of lines(start < 0 ? text : text.slice(0, start) + (end < 0 ? '' : text.slice(end)))) {
     const top = /^([a-z-]+):/.exec(ln);
     if (top) { sec = top[1]; continue; }
     let m;
     if ((sec === 'proxies' || sec === 'proxy-groups') && (m = /^ {2}- (\{.*\})$/.exec(ln))) {
-      const o = JSON.parse(m[1]);
+      const o = json(m[1]);
+      if (!o) continue;
       defined.add(o.name);
       if (o['dialer-proxy']) refs.push(o['dialer-proxy']);
       refs.push(...(o.proxies || []), ...Object.values(o['ssid-policy'] || {}));
-    } else if (sec === 'rule-providers' && (m = /^ {2}("(?:[^"\\]|\\.)*"):/.exec(ln))) providers.add(JSON.parse(m[1]));
-    else if (sec === 'rules' && (m = /^ {2}- (".*")$/.exec(ln))) rules.push(JSON.parse(m[1]));
+    } else if (sec === 'rules' && (m = /^ {2}- (".*")$/.exec(ln))) {
+      const r = json(m[1]);
+      if (r !== undefined) rules.push(r);
+    }
   }
   const missing = new Set(refs.filter(n => !defined.has(n)));
   for (const r of rules) {
@@ -269,15 +293,24 @@ function undefinedRefs(text, reserved) {
   return Array.from(missing);
 }
 
-/** 发布前检查：YAML 格式、引用的名称都有定义（reserved 为保留名），以及有 MATCH 规则。返回发现的问题。 */
-export function clashCheck(out, reserved) {
-  const reasons = [];
+/** 逐行检查：没有控制字符（见 controlChars），每行的值都是合法的 JSON（见 checkYaml）。 */
+function clashLines(out) {
+  const bad = issues();
+  controlChars(out.text, bad);
+  const reasons = bad.list();
   const ye = checkYaml(out.text);
   if (ye.length) reasons.push('第 ' + ye.slice(0, 3).join('、') + ' 行格式校验失败');
-  else {
-    const undef = undefinedRefs(out.text, reserved);
-    if (undef.length) reasons.push('引用了未定义的名称（如「' + undef.slice(0, 3).join('」「') + '」）');
-  }
-  if (!/^\s+- "MATCH,/m.test(out.text)) reasons.push('缺少 MATCH 规则');
   return reasons;
 }
+
+/**
+ * 发布前检查 check(生成结果)（reserved 为保留名）：逐行检查见 clashLines；跨行检查为引用的名称都有定义（见 undefinedRefs），以及有 MATCH 规则。
+ * 引用检查跳过无法按 JSON 读取的行，这些行由逐行检查报出。
+ */
+export const clashCheck = reserved => splitCheck(clashLines, out => {
+  const reasons = [];
+  const undef = undefinedRefs(out.text, reserved);
+  if (undef.length) reasons.push('引用了未定义的名称（如「' + undef.slice(0, 3).join('」「') + '」）');
+  if (!/^\s+- "MATCH,/m.test(out.text)) reasons.push('缺少 MATCH 规则');
+  return reasons;
+});

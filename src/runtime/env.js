@@ -3,7 +3,6 @@
  * 其他模块通过这里访问存储、网络与通知等 Surge 接口，便于测试替换。
  */
 import { sha256Hex } from '../util/sha256.js';
-import { compareVersion } from '../util/text.js';
 
 /** 持久化存储的键。 */
 export const K = {
@@ -105,9 +104,6 @@ export function surgeUA() {
   const i = surgeInfo();
   return (i.system === 'macOS' ? 'Surge Mac/' : 'Surge/') + i.build;
 }
-
-/** 版本 a 是否不低于 b。 */
-export const versionAtLeast = (a, b) => compareVersion(a, b) >= 0;
 
 /**
  * GET 请求。opt：{ua, policy, timeout（秒）}。

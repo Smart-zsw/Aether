@@ -1,13 +1,18 @@
 /**
  * Surge 托管配置（供其他 Surge 设备订阅，含 iPhone）。节点、策略组与规则沿用本机写法（原样输出的行也经过 lineSafe，
  * 与名称的写法一致），去掉 iOS 不支持或与本机绑定的内容，以及引用了不导出策略的部分。
+ * 订阅写入的节点用到分级特性（见 features.js）时写成新旧两行，各标上版本区间，发布前渲染成 REQUIREMENT 写法（见 render），
+ * 同一份配置在 Mac、iPhone、iPad 上各自生效，Surge 升级后自动用上新参数。
  */
 import { builtinName, getParam, proxyNameForLine, proxyToLine } from '../surge/parse.js';
 import { lineSafe, lines, q, qName } from '../util/text.js';
+import { nodeToSurge } from '../nodes/produce/surge.js';
 import { REASON } from './reason.js';
 import { checkSurgeFormat, surgePolicyOk } from './readback.js';
+import { titlesText, topFeature } from './features.js';
+import { gate, renderEach } from './gates.js';
 import {
-  PROXY_DROP_FOR_IOS, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup,
+  PROXY_DROP_FOR_IOS, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup, nodeSummary,
   passthroughSections, shortRule,
 } from './common.js';
 
@@ -27,15 +32,24 @@ const IOS_UNSUPPORTED_TYPES = new Set(['h2-connect', 'trust-tunnel']);
 const GROUP_DROP_FOR_EXPORT = new Set(['policy-path', 'update-interval', 'policy-regex-filter', 'include-all-proxies', 'include-other-group',
   'external-policy-modifier', 'external-policy-name-prefix']);
 
-/** 生成 Surge 托管配置正文（不含首行的 #!MANAGED-CONFIG，应答时加上）。返回 {text, nodeCount, groupCount, ruleCount, rulesetCount}。 */
+/**
+ * 生成 Surge 托管配置正文（带版本区间标记，不含首行的 #!MANAGED-CONFIG，应答时加上）。
+ * 返回 {text, nodeCount, groupCount, ruleCount, rulesetCount, features（用到的分级特性）}。
+ */
 export function buildSurge(model, opts = {}) {
-  const { exported, needGroups } = exportNodes(model, opts, ID, p => IOS_UNSUPPORTED_TYPES.has(p.type) ? { skip: REASON.iosUnsupported(p.type) } : { out: null }, true);
+  const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, override) => {
+    if (IOS_UNSUPPORTED_TYPES.has(p.type)) return { skip: REASON.iosUnsupported(p.type) };
+    return { out: proxyLines(p, override) };
+  }, true);
   const okPolicy = n => !!builtinName(n) || exported.has(n) || needGroups.has(n);
-  const nodeLines = [];
+  const nodeLines = [], used = new Set(), sum = nodeSummary(model, ID);
   for (const name of exported) {
-    const p = model.proxies.get(name);
-    nodeLines.push(proxyToLine({ name: p.name, type: p.type, server: p.server, port: p.port, params: p.params.filter(([k]) => !PROXY_DROP_FOR_IOS.has(k)), positional: [] }));
+    const r = outs.get(name);
+    nodeLines.push(...r.lines);
+    r.used.forEach(k => used.add(k));
+    if (r.since) sum.add(r.since, name, r.used, (n, keys) => REASON.versionParams(n, r.since, titlesText(ID, keys, '或')));
   }
+  sum.done();
   const groupLines = [];
   for (const gname of model.groupOrder) {
     if (!needGroups.has(gname)) continue;
@@ -49,8 +63,8 @@ export function buildSurge(model, opts = {}) {
     }).map(([k, v]) => k + '=' + q(v));
     groupLines.push(proxyNameForLine(gname) + ' = ' + [g.type].concat(mem.map(qName), params).join(', '));
   }
-  const ruleLines = [], used = new Set();
-  const walk = r => { if (isRulesetRule(r)) used.add(r.value); (r.subs || []).forEach(walk); };
+  const ruleLines = [], usedSets = new Set();
+  const walk = r => { if (isRulesetRule(r)) usedSets.add(r.value); (r.subs || []).forEach(walk); };
   for (const r of model.rules) {
     const bad = ruleUsesMissing(r, okPolicy, model);
     if (bad) { model.report.rules.push({ item: shortRule(r), target: ID, reason: bad }); continue; }
@@ -83,7 +97,32 @@ export function buildSurge(model, opts = {}) {
   out.push(...hostSection(model, ID, true));
   out.push(...passthroughSections(model, ID));
   out.push('');
-  return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: used.size };
+  return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: usedSets.size, features: Array.from(used) };
+}
+
+/**
+ * 一个节点在托管配置中的行：返回 {lines, used（用到的分级特性）, since（新行开始生效的版本的写法，只有一行时为空）}。
+ * 订阅写入的节点（有保存的节点对象 override）先按「分级特性都不支持」生成旧行，用到分级特性时再按「支持用到的特性」生成新行：
+ * 新行自所用特性中最高的门槛起有效、旧行在此之前有效，节点名相同，策略组不受影响；旧版本上去掉这些参数照常连接，按 since 合并写进报告。
+ * 其余节点沿用本机写法，去掉只对本机有效的参数。
+ */
+function proxyLines(p, override) {
+  const plain = { lines: [proxyToLine({ name: p.name, type: p.type, server: p.server, port: p.port, params: p.params.filter(([k]) => !PROXY_DROP_FOR_IOS.has(k)), positional: [] })], used: [] };
+  if (!override) return plain;
+  const node = Object.assign({}, override, { name: p.name });
+  const old = nodeToSurge(node);
+  if (!old.out || !old.ignored.length) return plain;
+  const top = topFeature(ID, old.ignored), neu = nodeToSurge(node, { features: new Set(old.ignored) });
+  return { lines: [gate(top.at, '', neu.out), gate('', top.at, old.out)], used: old.ignored, since: top.since };
+}
+
+/**
+ * 发布前把版本区间渲染成 Surge 的 REQUIREMENT 写法（Core Version）。托管配置中带标记的行只有下限（新行）或只有上限（旧行，见 proxyLines）：
+ * 有下限的写在行首（#!REQUIREMENT CORE_VERSION>=…），只有上限的写在行尾（//!REQUIREMENT CORE_VERSION<…）。不满足条件的行被 Surge 当作注释；
+ * 不认识 REQUIREMENT 的旧版本把行首形式整行当作注释、忽略行尾形式，因此新写法用行首形式，旧写法用行尾形式。
+ */
+export function render(text) {
+  return renderEach(text, ({ from, to }, line) => from ? '#!REQUIREMENT CORE_VERSION>=' + from + ' ' + line : line + ' //!REQUIREMENT CORE_VERSION<' + to);
 }
 
 /** Surge 的策略组类型（含旧式 ssid 组）。 */
@@ -93,7 +132,7 @@ const GROUP_TYPES = new Set(['select', 'url-test', 'fallback', 'load-balance', '
  * 发布前检查，见 checkSurgeFormat。规则沿用本机配置的原文，rules.js 中没有 Surge 的规则能力表，不检查规则类型；
  * 规则集可以是 LAN、SYSTEM 与配置中的内联规则集，不引用 Aether 规则集地址。
  */
-export const check = out => checkSurgeFormat(out, { builtins: [], policyOk: surgePolicyOk, upstream: 'underlying-proxy', groupTypes: GROUP_TYPES,
+export const check = checkSurgeFormat({ builtins: [], policyOk: surgePolicyOk, upstream: 'underlying-proxy', groupTypes: GROUP_TYPES,
   ruleOk: null, rulesetFmts: [], localSets: true });
 
 /** [General]：只保留 iPhone 也适用的项；旧写法 doh-server 在没有 encrypted-dns-server 时改写为后者。 */

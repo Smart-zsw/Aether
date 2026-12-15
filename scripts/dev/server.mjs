@@ -25,6 +25,7 @@ const userinfo = (used, total, days) => 'upload=' + Math.round(used * 0.1 * GB) 
 const trojan = (name, host) => '  - {name: "' + name + '", type: trojan, server: ' + host + ', port: 443, password: pw, sni: ' + host + ', udp: true}';
 const aurora = ['proxies:', trojan('剩余流量：812 GB', 'info.example.com'), trojan('套餐到期：2027-01-02', 'info.example.com')]
   .concat(['香港', '香港', '香港', '台湾', '日本', '日本', '新加坡', '美国', '美国', '英国', '德国', '韩国'].map((r, i) => trojan(r + ' IEPL 专线 ' + String(i + 1).padStart(2, '0'), 'n' + i + '.aurora.example.com')))
+  .concat('  - {name: "日本 Hysteria2", type: hysteria2, server: hy.aurora.example.com, port: 443, password: pw, sni: hy.aurora.example.com}')
   .join('\n');
 const nebulaLinks = ['HK 01', 'HK 02', 'JP 01', 'SG 01', 'US 01', 'US 02 x0.5']
   .map((n, i) => 'trojan://pw@' + 'neb' + i + '.example.net:443?sni=neb' + i + '.example.net#' + encodeURIComponent('Nebula ' + n))
@@ -87,6 +88,7 @@ async function seed() {
   const token = JSON.parse(env.store['aether.settings']).token;
   await call('http://' + HOST + ':8443/aether/' + token + '/surge/Aether.conf', { headers: { 'User-Agent': 'Surge iOS/3456' } });
   await call('http://' + HOST + ':8443/aether/' + token + '/clash/Aether.yaml', { headers: { 'User-Agent': 'clash-verge/v2.4.2' } });
+  await call('http://' + HOST + ':8443/aether/' + token + '/quantumult-x/Aether.conf', { headers: { 'User-Agent': 'Quantumult%20X/1.9.0 (iPhone16,1; iOS 18.0)' } });
   await action({ do: 'public-admin', enabled: true });
 }
 

@@ -6,8 +6,9 @@ import { K, loadEvents, now, sread, surgeInfo } from '../runtime/env.js';
 import { publicAdminPath, readSettings } from '../runtime/settings.js';
 import { moduleOutdated } from '../runtime/args.js';
 import { TARGETS } from '../targets/registry.js';
+import { clientText, fromParam, sinceText, titleOf as featureTitle } from '../targets/features.js';
 import { publicOrigin, subBase } from '../http/serve.js';
-import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, managedIndex, REFRESH_INTERVAL } from '../subscriptions/index.js';
+import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, followsDefault, managedIndex, REFRESH_INTERVAL } from '../subscriptions/index.js';
 import { uaOf, uaPresetOf } from '../subscriptions/ua.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
 import { applyOperators } from '../nodes/ops/index.js';
@@ -42,15 +43,17 @@ function publishState(cur) {
 /**
  * 订阅摘要。列表、总览只读订阅的小摘要（见 subSummaryOf）；只有摘要生成后筛选规则又变了（infoKey 不同）时，
  * 才读取完整的节点数据按当前规则重算分布。详情页已读取完整数据，直接传入算好的 mix。
+ * autoUpdate 为最终是否自动更新，autoUpdateSetting 为订阅自身的设置（true、false，跟随全局默认时为 null）。
  */
 function subSummary(s, infoKey, mix) {
-  const m = subSummaryOf(s.id);
+  const m = subSummaryOf(s.id), auto = isAutoUpdate(s);
   if (!mix && m.infoKey === infoKey) mix = m.mix;
   if (!mix) { const nodes = subData(s.id).nodes || []; mix = mixOf(nodes, nodeFacts(nodes, JSON.parse(infoKey))); }
   return Object.assign({}, mix, {
-    id: s.id, name: s.name, url: maskUrl(s.url), enabled: s.enabled !== false, autoUpdate: isAutoUpdate(s),
+    id: s.id, name: s.name, url: maskUrl(s.url), enabled: s.enabled !== false,
+    autoUpdate: auto, autoUpdateSetting: followsDefault(s) ? null : s.autoUpdate,
     nodes: m.count, downloaded: m.downloaded, error: m.error, at: m.at, tryAt: m.tryAt,
-    stale: isAutoUpdate(s) && !!m.at && now() - m.at > REFRESH_INTERVAL * 2,
+    stale: auto && !!m.at && now() - m.at > REFRESH_INTERVAL * 2,
     format: m.format, traffic: trafficFromInfo(m.userinfo, m.nameInfo, s.manual), manual: s.manual || null, ops: (s.ops || []).length,
     uaPreset: uaPresetOf(s), ua: uaPresetOf(s) === 'custom' ? s.ua : '', tag: s.tag == null ? null : s.tag, tagText: tagOf(s),
   });
@@ -78,15 +81,21 @@ function alerts(subs, pub, ss) {
 /** 客户端的显示名称（注册表中的非附属项，按注册表顺序）：{id: 名称}。 */
 const clientTitles = () => Object.fromEntries(TARGETS.filter(t => !t.aux).map(t => [t.id, t.title]));
 
+/**
+ * 各客户端的订阅地址、节点数与最近一次拉取；拉取记录的 client 为客户端版本的显示文字（没有版本时为空），
+ * pinned 表示版本来自订阅地址的 client 参数而不是从 User-Agent 识别。
+ */
 function targetsInfo(args, settings, cur) {
   const pulls = sread(K.pulls) || {};
   const byTarget = (cur && cur.counts && cur.counts.byTarget) || {};
   return TARGETS.filter(t => !t.aux).map(t => {
     const url = args.host && settings.token ? subBase(args, settings.token) + t.file : '';
+    const p = pulls[t.id];
     return {
       id: t.id, title: t.title, desc: t.desc, file: t.file, url,
       importLink: url && t.importLink ? t.importLink(url) : '', importLabel: '导入到 ' + t.title,
-      nodes: byTarget[t.id] ? byTarget[t.id].nodes : null, pull: pulls[t.id] || null,
+      nodes: byTarget[t.id] ? byTarget[t.id].nodes : null,
+      pull: p ? { at: p.at, ip: p.ip, ua: p.ua, client: clientText(t.id, p.client, t.title), pinned: fromParam(p.client) } : null,
     };
   });
 }
@@ -100,6 +109,9 @@ function nextDailyAt() {
   return Math.floor(next.getTime() / 1000);
 }
 
+/**
+ * 总览页数据。autoUpdating 为每天 1:00 会自动更新的订阅数（已启用且开启自动更新），autoUpdateDefault 为设置中的全局默认。
+ */
 export function overviewView(args) {
   const settings = readSettings();
   const info = infoKeyOf(activeInfoArgs(settings));
@@ -112,12 +124,13 @@ export function overviewView(args) {
     subs, targets: targetsInfo(args, settings, cur),
     pipeline: { globalOps: (settings.globalOps || []).filter(o => !o.disabled).length, written: ss.count || 0, skipped: (ss.skipped || []).length, syncedAt: ss.at || 0, error: ss.error || '' },
     publish: pub, alerts: alerts(subs, pub, ss), host: args.host, nextDailyAt: nextDailyAt(), moduleOutdated: moduleOutdated(args),
+    autoUpdating: subs.filter(s => s.enabled && s.autoUpdate).length, autoUpdateDefault: settings.autoUpdateDefault,
   };
 }
 
 export function subsView() {
   const info = infoKeyOf(activeInfoArgs());
-  return { subs: loadSubs().map(s => subSummary(s, info)) };
+  return { subs: loadSubs().map(s => subSummary(s, info)), autoUpdateDefault: readSettings().autoUpdateDefault };
 }
 
 export function subView(id) {
@@ -131,7 +144,7 @@ export function subView(id) {
   const facts = nodeFacts(all, infoArgs);
   const nodes = all.map((n, i) => ({ name: n.name, type: n.type, server: n.server, port: n.port, region: facts[i].region, surgeSkip: nodeToSurge(n, opts).skip || '', info: facts[i].info }));
   return Object.assign(subSummary(s, infoKeyOf(infoArgs), mixOf(all, facts)), {
-    uaString: uaOf(s, d.uaUsed), uaUsed: d.uaUsed || '', nodeList: nodes,
+    uaString: uaOf(s, d.uaUsed), uaUsed: d.uaUsed || '', nodeList: nodes, autoUpdateDefault: readSettings().autoUpdateDefault,
     parseErrors: d.parseErrors || [], parseErrorCount: d.parseErrorCount || 0,
   });
 }
@@ -141,12 +154,18 @@ export function clientsView(args) {
   return { host: args.host, targets: targetsInfo(args, settings, loadMeta().cur) };
 }
 
-/** 发布页数据。prevOther：上一版本由其他版本的 Aether 生成（这时无法回滚），prevVersion 为生成它的版本号（未记录时为空）。 */
+/**
+ * 发布页数据。prevOther：上一版本由其他版本的 Aether 生成（这时无法回滚），prevVersion 为生成它的版本号（未记录时为空）。
+ * features 为各客户端用到的分级特性：{客户端 id: [{title, since}]}，表中查不到的特性 title 为 key、since 为空（见 features.js 的 titleOf）。
+ */
 export function publishView() {
   const meta = loadMeta(), cur = meta.cur;
   const pub = publishState(cur);
+  const byTarget = (cur && cur.counts && cur.counts.byTarget) || {};
+  const features = Object.fromEntries(Object.entries(byTarget).filter(([, c]) => c.features)
+    .map(([id, c]) => [id, c.features.map(k => ({ title: featureTitle(id, k), since: sinceText(id, k) }))]));
   return Object.assign(pub, {
-    titles: clientTitles(), forced: !!(cur && cur.forced), counts: cur ? cur.counts : null,
+    titles: clientTitles(), forced: !!(cur && cur.forced), counts: cur ? cur.counts : null, features,
     externalCount: cur ? cur.externalCount || 0 : 0, prevAt: meta.prevAt || 0, pendingAt: meta.pendingAt || 0,
     prevOther: !!meta.prevAt && meta.prevVersion !== VERSION, prevVersion: meta.prevVersion || '',
     hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.collectWarn) || []),
@@ -158,7 +177,7 @@ export function settingsView(args, ctx) {
   const s = readSettings();
   const p = s.totpPending;
   return {
-    exportSecrets: !!s.exportSecrets, publicEnabled: !!(s.publicAdmin && s.publicAdmin.enabled), publicUrl: publicAdminUrl(args), host: args.host, mode: ctx.mode,
+    exportSecrets: !!s.exportSecrets, autoUpdateDefault: s.autoUpdateDefault, publicEnabled: !!(s.publicAdmin && s.publicAdmin.enabled), publicUrl: publicAdminUrl(args), host: args.host, mode: ctx.mode,
     totp: !!s.totpSecret, totpPending: p && now() - p.at < 600 ? { secret: p.secret, uri: otpauthUri(p.secret, args.host || 'Aether') } : null,
     sessions: listSessions().map(x => Object.assign(x, { current: !!(ctx.session && ctx.session.id === x.id) })),
     version: VERSION, homepage: HOMEPAGE,

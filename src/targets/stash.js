@@ -76,7 +76,7 @@ export function buildStash(model, opts = {}) {
     });
   });
   const ctx = { minCore: () => {}, rulesetExpr: clashNestedRuleset(providersOf, false) };
-  const rules = clashRules(model, ID, policy, stashExpr, ctx, providersOf);
+  const rules = clashRules(model, ID, policy, stashExpr, ctx, providersOf).map(r => r.line);
 
   const ipv6 = ipv6On(model);
   const d = clashDns(model, ipv6, ID);
@@ -91,4 +91,4 @@ export function buildStash(model, opts = {}) {
 }
 
 /** 发布前检查，见 clashCheck。 */
-export const check = out => clashCheck(out, RESERVED);
+export const check = clashCheck(RESERVED);

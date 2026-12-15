@@ -622,6 +622,8 @@ dialog.dialog.wide { width: min(560px, calc(100vw - 32px)); }
 /* ── 订阅表单与总览 ── */
 
 .form-mode { margin-bottom: 18px; }
+.sub-auto { margin-top: 8px; }
+.sub-auto .segmented { flex-wrap: wrap; }
 .batch-preview { max-height: 220px; overflow-y: auto; }
 .batch-preview .row { min-height: 40px; padding: 6px 14px; }
 .quick-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }

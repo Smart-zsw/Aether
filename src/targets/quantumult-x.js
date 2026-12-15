@@ -3,10 +3,12 @@
  * 主配置包含 [general]、[dns]、[policy]、资源列表，以及第一个规则集之前的规则与 final（[filter_local]）；
  * 节点资源与其余规则的资源都由 Aether 提供。依据 Quantumult X 1.9.0。
  * Quantumult X 先匹配 [filter_local]、再按顺序匹配 [filter_remote]，因此第一个规则集之前的普通规则写在本地，之后的按原顺序写成远程资源。
+ * 用到分级特性（见 features.js，如 Hysteria2）的节点、它们所在的资源、成员全是这类节点的策略组，以及显式引用它们的策略组与规则
+ * 按版本区间写出（见 gates.js 的 policyGates），应答时按客户端的版本渲染；规则段按行标记，同一份规则段应答时按版本渲染（见 serve.js）。
  */
 import { getGP } from '../surge/model.js';
 import { kvGet } from '../surge/parse.js';
-import { bool, splitTop, unq } from '../util/text.js';
+import { bool, compareVersion, splitTop, unq } from '../util/text.js';
 import { encodeBase64 } from '../util/base64.js';
 import { compileRegex } from '../nodes/ops/regex.js';
 import { nodeToQuantumultX } from '../nodes/produce/quantumult-x.js';
@@ -14,16 +16,21 @@ import { parseQuantumultXLine } from '../nodes/parse/quantumult-x.js';
 import { normalizeNode } from '../nodes/model.js';
 import { convertRuleset, hasNr, parseQuantumultXRule, quantumultXLine, quantumultXPairs } from './rules.js';
 import { TARGETS, fileOf } from './registry.js';
-import { UNREADABLE, checkRuleset, controlChars, eachLine, isRemoteUrl, issues, lineNo, nameTable, quantumultXRowPolicy } from './readback.js';
+import { titlesText } from './features.js';
+import { countsAt, gate, policyGates, spanOf } from './gates.js';
+import {
+  UNREADABLE, checkRuleset, controlCheck, eachLine, isRemoteUrl, issues, lineNo, nameTable, quantumultXRowPolicy, splitCheck,
+} from './readback.js';
 import { REASON } from './reason.js';
 import {
-  AETHER, claimNames, convertNode, dnsServers, eachRule, encryptedDnsBy, exportNodes, fixName, groupPolicies, groupTiming, headerComment,
-  hostEntries, ipv6On, isRulesetRule, isSubnetGroup, namer, policyMapper, reportGroup, reportRewrites, ruleSplitter, rulesetNames, rulesetRefs,
-  shortRule, subnetDefault, subnetEntries, testTimeout, tunExcluded,
+  aetherUrl, claimNames, convertNode, dnsServers, eachRule, encryptedDnsBy, exportNodes, fixName, groupPolicies, groupTiming, headerComment,
+  hostEntries, ipv6On, isRulesetRule, isSubnetGroup, namer, ownGates, policyMapper, reportGated, reportGroup, reportRewrites, ruleSplitter,
+  rulesetNames, rulesetRefs, shortRule, subnetDefault, subnetEntries, testTimeout, tunExcluded,
 } from './common.js';
 
 const ID = 'quantumult-x';
 const NODES = 'quantumult-x-nodes';
+/** 用到分级特性的节点（Hysteria2 节点）所在的资源：早于门槛的版本遇到其中一行就把整份资源判为无效。 */
 const NODES_HY2 = 'quantumult-x-nodes-hysteria2';
 /** 内置策略的对应关系：Surge 的 DIRECT、REJECT 对应 direct、reject，其他拒绝类策略按 reject 处理（见 builtinPolicy）。 */
 const BUILTINS = { DIRECT: 'direct', REJECT: 'reject' };
@@ -34,61 +41,73 @@ const RES = ', update-interval=86400, opt-parser=false, enabled=true';
 const fix = fixName(',=');
 
 /**
- * 生成主配置与两份节点资源。返回 {text, nodeCount, groupCount, ruleCount, rulesetCount, rs, extra}，
- * extra 以附属文件的 id 为键给出节点资源的内容（Hysteria2 节点单独一份）。
+ * 生成主配置与两份节点资源（带版本区间标记）。返回 {text, nodeCount, groupCount, ruleCount, rulesetCount, rs, extra, entries, features}，
+ * extra 以附属文件的 id 为键给出节点资源的内容：用到分级特性的节点（Hysteria2 节点）单独一份，这份资源在主配置中的引用标上覆盖其中各行的区间；
+ * 计数按最新版本计，entries 为各计数对应的带标记的行（按版本计数见 gates.js 的 countsAt），features 为用到的分级特性。
  */
 export function buildQuantumultX(model, opts = {}) {
   const names = namer(RESERVED, fix, n => model.groups.has(n));
-  const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, override) => {
+  const { exported, outs, needs, needGroups } = exportNodes(model, opts, ID, (p, override) => {
     if (p.params.some(([k]) => k === 'underlying-proxy')) return { skip: '不支持前置代理（链式代理）' };
     return convertNode(p, override, nodeToQuantumultX);
   });
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, BUILTINS, n => exported.has(n) || needGroups.has(n), names.of);
-  const groups = groupLines(model, exported, needGroups, names, policy);
-  const rules = ruleSections(model, policy);
+  const own = ownGates(ID, exported, needs, names);
+  const nodeGate = n => own.has(n) ? own.get(n).at : '';
+  const features = reportGated(model, ID, exported, names, own, nodeGate);
+  const groups = groupLines(model, exported, needGroups, names, policy, own, nodeGate);
+  const rules = ruleSections(model, policy, groups.gates);
   reportRewrites(model, ID);
 
-  const out = [headerComment('第一个规则集之前的规则与 final 在本配置中；节点与其余规则为远程资源，会自动更新；策略组有变化时需要重新下载本配置。'), ''];
+  const out = [headerComment('第一个规则集之前的规则与 final 在本配置中；节点与其余规则为远程资源，会自动更新；策略组有变化或 Quantumult X 升级后需要重新下载本配置。'), ''];
   out.push('[general]', ...generalLines(model), '');
   out.push('[dns]', ...dnsLines(model), '');
-  out.push('[policy]', ...groups, '');
-  const rows = Array.from(exported, n => outs.get(n) + ', tag=' + names.of(n));
-  const hy2 = rows.filter(l => l.startsWith('hysteria2='));
-  const rest = rows.filter(l => !l.startsWith('hysteria2='));
-  out.push('[server_remote]', AETHER + fileOf(NODES) + ', tag=Aether 节点' + RES);
-  if (hy2.length) out.push(AETHER + fileOf(NODES_HY2) + ', tag=Aether 节点 Hysteria2' + RES);
+  out.push('[policy]', ...groups.lines, '');
+  const rows = Array.from(exported, n => ({ at: nodeGate(names.of(n)), line: outs.get(n) + ', tag=' + names.of(n) }));
+  const gated = rows.filter(r => r.at).map(r => gate(r.at, '', r.line));
+  const rest = rows.filter(r => !r.at).map(r => r.line);
+  out.push('[server_remote]', aetherUrl(fileOf(NODES)) + ', tag=Aether 节点' + RES);
+  if (gated.length) { const r = spanOf(gated); out.push(gate(r.from, r.to, aetherUrl(fileOf(NODES_HY2)) + ', tag=Aether 节点 Hysteria2' + RES)); }
   out.push('');
   out.push('[filter_remote]', ...rules.remote, '');
   out.push('[rewrite_remote]', '', '[server_local]', '', '[filter_local]', ...rules.local, '', '[rewrite_local]', '', '[mitm]', '');
   const join = l => l.length ? l.join('\n') + '\n' : '';
-  return {
-    text: out.join('\n'), nodeCount: exported.size, groupCount: groups.length, ruleCount: rules.local.length + rules.remote.length,
-    rulesetCount: rules.used.size, rs: rules.refs.dump(),
-    extra: { [NODES]: join(rest), [NODES_HY2]: join(hy2) },
-  };
+  const entries = { nodeCount: rest.concat(gated), groupCount: groups.lines, ruleCount: rules.local.concat(rules.remote) };
+  return Object.assign({
+    text: out.join('\n'), rulesetCount: rules.used.size, rs: rules.refs.dump(),
+    extra: { [NODES]: join(rest), [NODES_HY2]: join(gated) }, entries, features,
+  }, countsAt(entries, Infinity));
 }
 
 /**
  * 只按名称从全部节点中筛选的策略组能否写成 server-tag-regex（成员随节点资源更新，不必重新下载主配置）：
  * 正则作用于节点资源中的全部节点，因此导出的节点里不能有外部策略组的节点，改名也不能改变正则的匹配结果。
+ * 能写时返回正则匹配到的节点（输出名称），否则返回 null。
  */
-function tagRegexOk(model, g, exported, names) {
+function tagRegexMatches(model, g, exported, names) {
   const re = getGP(g, 'policy-regex-filter');
-  if (g.members.length || !re || !bool(getGP(g, 'include-all-proxies')) || getGP(g, 'include-other-group') || getGP(g, 'policy-path') || /,/.test(re)) return false;
+  if (g.members.length || !re || !bool(getGP(g, 'include-all-proxies')) || getGP(g, 'include-other-group') || getGP(g, 'policy-path') || /,/.test(re)) return null;
   let rx;
-  try { rx = compileRegex(re, ''); } catch (e) { return false; }
+  try { rx = compileRegex(re, ''); } catch (e) { return null; }
+  const matched = [];
   for (const n of exported) {
-    if (model.proxies.get(n).external) return false;
+    if (model.proxies.get(n).external) return null;
     const to = names.of(n);
-    if (to !== n && rx.test(n) !== rx.test(to)) return false;
+    if (to !== n && rx.test(n) !== rx.test(to)) return null;
+    if (rx.test(to)) matched.push(to);
   }
-  return true;
+  return matched;
 }
 
-/** [policy]：subnet / ssid 组写成 ssid 组；按名称筛选全部节点的组写成 server-tag-regex（见 tagRegexOk）。 */
-function groupLines(model, exported, needGroups, names, policy) {
-  const out = [];
+/**
+ * [policy]：subnet / ssid 组写成 ssid 组；按名称筛选全部节点的组写成 server-tag-regex（见 tagRegexMatches），它只匹配到分级节点时
+ * 在较低版本中没有节点，写进导出报告。own 与 nodeGate(名称) 为分级节点自身的特性与门槛（见 ownGates）；策略组的门槛与各版本区间的写法
+ * 见 policyGates，ssid 组的成员为蜂窝网络策略、默认策略与各 SSID 条件的策略：在低于门槛的区间，普通组去掉带门槛的成员，
+ * ssid 组中引用它们的条件与默认策略写 reject。返回 {lines（每个策略组的行，不分级的组一行）, gates（policyGates 的结果）}。
+ */
+function groupLines(model, exported, needGroups, names, policy, own, nodeGate) {
+  const rep = model.report, specs = [], members = new Map();
   for (const gname of model.groupOrder) {
     if (!needGroups.has(gname)) continue;
     const g = model.groups.get(gname);
@@ -100,35 +119,51 @@ function groupLines(model, exported, needGroups, names, policy) {
       const keyOf = c => c.cellular ? 'cellular' : c.ssid && !/[,:=]/.test(c.ssid) && c.ssid === c.ssid.trim() ? c.ssid : null;
       const entries = subnetEntries(model, g, policy, ID, keyOf);
       const cell = entries.filter(([k]) => k === 'cellular').map(([, v]) => v).pop() || def;
-      const ssids = entries.filter(([k]) => k !== 'cellular').map(([k, v]) => k + ':' + v);
-      out.push('ssid = ' + [name, cell, def].concat(ssids).join(', ') + icon);
+      const ssids = entries.filter(([k]) => k !== 'cellular');
+      const refs = [cell, def].concat(ssids.map(([, v]) => v));
+      members.set(name, refs);
+      specs.push({ refs, line: kept => {
+        const to = v => kept.includes(v) ? v : 'reject';
+        return 'ssid = ' + [name, to(cell), to(def)].concat(ssids.map(([k, v]) => k + ':' + to(v))).join(', ') + icon;
+      } });
       continue;
     }
     const type = ({ select: 'static', 'url-test': 'url-latency-benchmark', smart: 'url-latency-benchmark', fallback: 'available',
       'load-balance': bool(getGP(g, 'persistent')) ? 'dest-hash' : 'round-robin' })[g.type];
-    if (!type) { model.report.groups.push({ item: gname, target: ID, reason: REASON.groupType(g.type) }); continue; }
+    if (!type) { rep.groups.push({ item: gname, target: ID, reason: REASON.groupType(g.type) }); continue; }
     reportGroup(model, g, ID, type);
     const t = groupTiming(g);
     const extra = type === 'url-latency-benchmark' ? ', check-interval=' + t.interval + ', tolerance=' + t.tolerance : '';
-    if (tagRegexOk(model, g, exported, names)) {
-      out.push(type + ' = ' + name + ', server-tag-regex=' + getGP(g, 'policy-regex-filter') + extra + icon);
+    const matched = tagRegexMatches(model, g, exported, names);
+    if (matched) {
+      if (matched.length && matched.every(nodeGate)) {
+        const mine = matched.map(n => own.get(n)), low = mine.slice().sort((a, b) => compareVersion(a.at, b.at))[0];
+        const what = titlesText(ID, new Set(mine.flatMap(x => x.keys)), '或');
+        rep.approx.push({ item: gname, target: ID, reason: REASON.versionRegexGroup(low.since, what) });
+      }
+      specs.push({ refs: [], line: () => type + ' = ' + name + ', server-tag-regex=' + getGP(g, 'policy-regex-filter') + extra + icon });
       continue;
     }
-    out.push(type + ' = ' + [name].concat(groupPolicies(model, g, policy, ID, 'reject')).join(', ') + extra + icon);
+    const refs = groupPolicies(model, g, policy, ID, 'reject');
+    members.set(name, refs);
+    specs.push({ refs, line: kept => type + ' = ' + [name].concat(kept).join(', ') + extra + icon });
   }
-  return out;
+  const gates = policyGates({ nodeGate, groups: members });
+  return { lines: specs.flatMap(s => gates.gatedGroup(s.refs, s.line)), gates };
 }
 
 /**
  * [filter_local] 与 [filter_remote]：第一个规则集之前的写在本地，之后按原顺序写成远程资源；规则集都由 Aether 转换（每行带策略）。
- * 返回 {local, remote, used（引用的规则集）, refs}。
+ * 以带门槛的节点或策略组为策略的规则只在门槛起的区间写出（gates 见 policyGates）：本地规则与规则段里的行逐行标记，规则集整行标记；
+ * 规则段不按门槛切分，段名与标识的取法与不分级时相同，段的资源行标上覆盖段内各行的区间（见 spanOf）。
+ * final 在低于门槛的区间写 direct。返回 {local, remote, used（引用的规则集）, refs}。
  */
-function ruleSections(model, policy) {
+function ruleSections(model, policy, gates) {
   const rep = model.report;
   const refs = rulesetRefs(model);
   const used = new Set();
   const setName = rulesetNames(model);
-  const split = ruleSplitter(fix, (rows, tag) => refs.segment(ID, rows) + ', tag=' + tag + RES);
+  const split = ruleSplitter(fix, (rows, tag) => { const r = spanOf(rows); return gate(r.from, r.to, refs.segment(ID, rows) + ', tag=' + tag + RES); });
   let noResolve = 0;
   const final = eachRule(model, ID, policy, (r, pol) => {
     if (hasNr(r)) noResolve++;
@@ -136,17 +171,18 @@ function ruleSections(model, policy) {
       const line = rulesetLine(model, refs, r, pol);
       if (!line) return;
       used.add(r.value);
-      split.ruleset(tag => line(tag(setName(r.value))));
+      // 不带 fallback 时 gatedPolicy 只给出一行
+      split.ruleset(tag => gates.gatedPolicy(pol, line(tag(setName(r.value))))[0]);
       return;
     }
     const x = quantumultXPairs(r);
     if (!x) { rep.rules.push({ item: shortRule(r), target: ID, reason: REASON.unsupportedRule }); return; }
     if (x.partial) rep.approx.push({ item: shortRule(r), target: ID, reason: REASON.orPartial });
-    const rows = x.pairs.map(p => quantumultXLine(p, pol));
-    split.rule(r, rows, rows, '');
+    const rows = x.pairs.flatMap(p => gates.gatedPolicy(pol, quantumultXLine(p, pol)));
+    split.rule(r, rows, rows);
   });
   split.end();
-  split.local.push('final, ' + (final || 'direct'));
+  split.local.push(...gates.gatedPolicy(final || 'direct', 'final, ' + (final || 'direct'), 'final, direct'));
   if (noResolve) rep.other.push({ item: 'no-resolve', target: ID, reason: '不支持 no-resolve，' + noResolve + ' 条规则引用处的 no-resolve 已去掉' });
   rep.other.push({ item: '分流匹配优化', target: ID, reason: '默认按规则类型的精确度匹配；需要与 Surge 的顺序一致时，在设置中关闭「分流匹配优化」' });
   return { local: split.local, remote: split.remote, used, refs };
@@ -231,10 +267,12 @@ function nodeTag(ln) {
   return ln.slice(i + 6).trim();
 }
 
+/** 节点资源的问题前缀（id 为附属文件的 id）。 */
+const resourceTitle = id => '节点资源「' + fileOf(id).split('/').pop() + '」';
+
 /** 节点资源的回读：每一行都须能读回（见 nodeTag），标签登记到名称表。行号按资源自身计。返回节点数。 */
 function readNodes(text, names, bad, title) {
   let n = 0;
-  controlChars(text, bad, title);
   eachLine(text, (sec, ln, no) => {
     const tag = nodeTag(ln);
     if (tag === null) { bad.add(title + UNREADABLE, lineNo(no)); return; }
@@ -245,22 +283,24 @@ function readNodes(text, names, bad, title) {
 }
 
 /**
- * 发布前检查：[server_remote] 列出的节点资源与 [server_local] 逐行读回，节点数与生成时一致；[policy] 各组的成员为已定义的节点、策略组或内置策略
+ * 发布前检查 check(生成结果)：逐行检查为主配置与节点资源中的控制字符（见 controlCheck）；跨行检查为 [server_remote] 列出的节点资源与
+ * [server_local] 逐行读回，节点数与生成时一致；[policy] 各组的成员为已定义的节点、策略组或内置策略
  * （server-tag-regex 的组按名称匹配，不检查成员）；[filter_local] 的规则与 [filter_remote] 中由 Aether 提供的规则按 parseQuantumultXRule 读回，
  * 这些规则的策略与 force-policy 须已定义；规则资源的地址见 checkRuleset；有 final。
  */
-export function check(out) {
+export const check = splitCheck(out => controlCheck(out, resourceTitle), checkRefs);
+
+function checkRefs(out) {
   const bad = issues();
-  controlChars(out.text, bad);
   const names = nameTable(RESERVED);
-  const resources = new Map(TARGETS.filter(t => t.aux === ID).map(t => [AETHER + t.file, t]));
+  const resources = new Map(TARGETS.filter(t => t.aux === ID).map(t => [aetherUrl(t.file), t]));
   let nodes = 0, groups = 0, final = false;
   eachLine(out.text, (sec, ln, no) => {
     const unreadable = () => bad.add(UNREADABLE, lineNo(no));
     const f = fields(ln);
     if (sec === 'server_remote') {
       const t = resources.get(f[0]);
-      if (t) nodes += readNodes((out.extra || {})[t.id] || '', names, bad, '节点资源「' + t.file.split('/').pop() + '」');
+      if (t) nodes += readNodes((out.extra || {})[t.id] || '', names, bad, resourceTitle(t.id));
       else if (!isRemoteUrl(f[0])) bad.add('有无效的资源地址', lineNo(no));
     } else if (sec === 'server_local') {
       const tag = nodeTag(ln);

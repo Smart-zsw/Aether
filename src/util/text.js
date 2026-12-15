@@ -62,6 +62,10 @@ export function isComment(line) {
 export function lines(text) { return String(text || '').split(/\r?\n/); }
 /** 回读检查拦截的控制字符：会截断或拆开一行的 CR、制表符以外的 C0 控制字符与 DEL。 */
 export const CONTROL_CHAR = /[\u0000-\u0008\u000a-\u001f\u007f]/;
+/** 连接 a 与 b，相接处一侧是字母或数字时加一个空格（另一侧为中文，如「TLS 指纹与 ECH」「在 iOS 6.1」）。 */
+export const cjkJoin = (a, b) => a + (/[A-Za-z0-9]$/.test(a) || /^[A-Za-z0-9]/.test(b) ? ' ' : '') + b;
+/** 列出前三项（以顿号分隔），多于三项时接上 more（如「 等」）。 */
+export const listFew = (list, more) => list.slice(0, 3).join('、') + (list.length > 3 ? more : '');
 export function bool(v) { return /^(true|1|on|yes)$/i.test(String(v).trim()); }
 export function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 

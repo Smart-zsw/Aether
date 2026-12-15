@@ -8,6 +8,7 @@ import { Button, Empty, Kpi, LinkButton, Loading, PageHead, Pill, Section, Switc
 import { confirmDialog } from '../components/overlay.jsx';
 import { Icon } from '../components/icons.jsx';
 import { flagged } from '../lib/flags.js';
+import { autoUpdateText } from '../lib/status.js';
 import { SubForm } from './SubForm.jsx';
 
 function subStatus(s) {
@@ -100,7 +101,7 @@ function SubCard({ s }) {
         <div class="card-traffic"><Usage t={s.traffic} /></div>
       </div>
       <div class="card-foot">
-        <span class="card-foot-meta"><Icon name="refresh" size={13} />{s.at ? ago(s.at) + '更新' : '尚未成功更新'}，{s.autoUpdate ? '每天 1:00 自动更新' : '手动更新'}</span>
+        <span class="card-foot-meta"><Icon name="refresh" size={13} />{s.at ? ago(s.at) + '更新' : '尚未成功更新'}，{autoUpdateText(s)}</span>
         <div class="card-actions">
           <Button size="sm" icon="refresh" disabled={!s.enabled} onClick={() => act('sub-update', { id: s.id })}>更新</Button>
           <LinkButton size="sm" href={href('subscriptions', s.id)}>详情</LinkButton>
@@ -147,11 +148,11 @@ export function Subscriptions() {
           </>
         ) : (
           <div class="panel">
-            <Empty title="还没有机场订阅" action={add}>添加机场提供的订阅地址，Aether 会下载并识别其中的节点，加上前缀写入 Surge，并每天自动更新。</Empty>
+            <Empty title="还没有机场订阅" action={add}>{'添加机场提供的订阅地址，Aether 会下载并识别其中的节点，加上前缀写入 Surge' + (d.autoUpdateDefault ? '，并每天自动更新。' : '。')}</Empty>
           </div>
         );
       }}</Loading>
-      {adding && <SubForm sub={null} onClose={() => setAdding(false)} />}
+      {adding && <SubForm sub={null} autoDefault={res.data ? res.data.autoUpdateDefault : true} onClose={() => setAdding(false)} />}
     </>
   );
 }

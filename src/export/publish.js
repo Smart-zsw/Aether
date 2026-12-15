@@ -10,6 +10,7 @@ import { readSettings } from '../runtime/settings.js';
 import { generate } from './generate.js';
 import { parseKV, kvGet } from '../surge/parse.js';
 import { bool, hash } from '../util/text.js';
+import { thresholds } from '../targets/gates.js';
 import { VERSION } from '../version.js';
 import { collect, lightSig } from './collect.js';
 import { managedNodes, subsUserinfo } from '../subscriptions/index.js';
@@ -59,8 +60,11 @@ function mergeRulesets(list) {
 }
 
 /**
- * 发布内容：body 以注册表 id 为键保存各订阅文件的正文（含附属文件）；rs 为规则集应答所需的数据（允许访问的标识、内联规则集与规则段）；
- * counts.byTarget 以客户端 id 为键记录节点、策略组、规则与所引用规则集的数量，Clash 另有最低内核版本 minCore；
+ * 发布内容：body 以注册表 id 为键保存各订阅文件的正文（含附属文件，带版本区间标记，同一份正文覆盖所有版本）；
+ * rs 为规则集应答所需的数据（允许访问的标识、内联规则集与规则段）；
+ * counts.byTarget 以客户端 id 为键记录节点、策略组、规则与所引用规则集的数量（按最新版本计），用到分级特性时另有 features（特性的键），
+ * Clash 另有最低内核版本 minCore；gates 为带版本区间标记的正文（body，以注册表 id 为键）与规则段（segs，以标识为键）中的门槛
+ * （见 gates.js 的 thresholds），应答时据此区分缓存，不在其中的不必渲染；
  * report 为导出报告，collectWarn 为采集时的警告（外部策略组或规则集下载失败等）。
  */
 function pack(res, col) {
@@ -70,11 +74,13 @@ function pack(res, col) {
     Object.assign(body, r.extra || {});
     byTarget[id] = { nodes: r.nodeCount, groups: r.groupCount, rules: r.ruleCount, rulesets: r.rulesetCount };
     if (r.minCore) byTarget[id].minCore = r.minCore;
+    if (r.features && r.features.length) byTarget[id].features = r.features;
     if (r.rs) sets.push(r.rs);
   }
   const rs = mergeRulesets(sets);
+  const gatesOf = texts => Object.fromEntries(Object.entries(texts).map(([k, t]) => [k, thresholds(t)]).filter(([, g]) => g.length));
   return {
-    at: now(), version: VERSION, body, rs,
+    at: now(), version: VERSION, body, rs, gates: { body: gatesOf(body), segs: gatesOf(rs.segs) },
     hash: hash(Object.keys(body).sort().map(k => k + '\n' + body[k]).concat(JSON.stringify(rs)).join('\n')),
     counts: { byTarget },
     userinfo: col.userinfo, externalCount: col.externalCount || 0, report: res.model.report, collectWarn: col.warn, reasons: res.check.reasons,

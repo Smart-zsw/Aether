@@ -1,16 +1,23 @@
 /**
- * 各客户端共用的导出工具：名称改写、节点导出与策略映射、策略组成员与报告、规则遍历与切分、规则集引用登记，
+ * 各客户端共用的导出工具：名称改写、节点导出与策略映射、分级节点的门槛与报告、策略组成员与报告、规则遍历与切分、规则集引用登记，
  * [General] 的常用取值，以及 [Host]、重写与脚本等段的通用处理。报告文案见 reason.js。
  */
 import { getGP, groupMembers, computeClosure, pruneByUpstream } from '../surge/model.js';
 import { ALIAS_TYPES, LAN_RULESET, builtinName, getParam, kvGet, parseKV } from '../surge/parse.js';
-import { bool, hasOwn, hash, isComment, lineSafe, lines, maskUrl, splitTop, unq } from '../util/text.js';
+import { bool, compareVersion, hasOwn, hash, isComment, lineSafe, lines, listFew, maskUrl, splitTop, unq } from '../util/text.js';
 import { VERSION } from '../version.js';
 import { surgeProxyToNode } from '../nodes/parse/surge.js';
 import { REASON } from './reason.js';
+import { gateOf, titlesText, topFeature, versionText } from './features.js';
 
-/** 发布内容里指向 Aether 自身地址的占位符，应答时替换为订阅地址的公共部分（https://域名:端口/aether/令牌/）。 */
-export const AETHER = '{{AETHER}}';
+/**
+ * 发布内容里指向 Aether 自身的地址写成 {{AETHER}}<路径>{{/AETHER}}：应答时 AETHER 替换为订阅地址的公共部分
+ * （https://域名:端口/aether/令牌/），AETHER_END 替换为该次应答的 client 查询参数（可为空），两者都是整段替换。
+ */
+export const AETHER = '{{AETHER}}', AETHER_END = '{{/AETHER}}';
+
+/** 订阅地址公共部分之后的路径 → 正文中的 Aether 地址。 */
+export const aetherUrl = path => AETHER + path + AETHER_END;
 
 /** 配置首行注释；note 为客户端需要的补充说明。 */
 export function headerComment(note) {
@@ -109,7 +116,7 @@ function platformSkip(p, opts) {
 
 /**
  * 一个 Surge 节点 → 节点模型 → 客户端节点。订阅写入的节点直接使用保存的节点对象（override），避免经 Surge 写法转换造成的信息损失。
- * toClient(节点模型) 与本函数都返回 {out, approx} 或 {skip}。
+ * toClient(节点模型) 与本函数都返回 {out, approx, needs（用到的分级特性的键，可省略）} 或 {skip}。
  */
 export function convertNode(p, override, toClient) {
   let node = override, approx = [];
@@ -119,19 +126,20 @@ export function convertNode(p, override, toClient) {
     node = r.node; approx = r.approx;
   }
   const x = toClient(node);
-  return x.skip ? x : { out: x.out, approx: approx.concat(x.approx || []) };
+  return x.skip ? x : { out: x.out, approx: approx.concat(x.approx || []), needs: x.needs };
 }
 
 /**
  * 按客户端能力导出节点：遍历需要导出的节点，先去掉所有客户端都不导出的（见 platformSkip）；内置策略的别名节点
- * 除非 keepAliases 都不作为节点导出（由策略映射处理）；其余交给 convert(p, override)，它返回 {out, approx} 或 {skip}。
+ * 除非 keepAliases 都不作为节点导出（由策略映射处理）；其余交给 convert(p, override)，它返回 {out, approx, needs} 或 {skip}。
  * 再剔除前置代理（underlying-proxy）不在导出范围内的节点，前置可以成链。
- * 返回 {exported: Set（按 proxyOrder 的顺序）, outs: Map(名称 → out), needGroups}。target 为报告中的客户端 id。
+ * 返回 {exported: Set（按 proxyOrder 的顺序）, outs: Map(名称 → out), needs: Map(名称 → 用到的分级特性，只含用到的), needGroups}。
+ * target 为报告中的客户端 id。
  */
 export function exportNodes(model, opts, target, convert, keepAliases = false) {
   const rep = model.report;
   const { needGroups, needNodes } = computeClosure(model);
-  const exported = new Set(), outs = new Map();
+  const exported = new Set(), outs = new Map(), needs = new Map();
   for (const name of model.proxyOrder) {
     if (!needNodes.has(name)) continue;
     const p = model.proxies.get(name);
@@ -142,11 +150,65 @@ export function exportNodes(model, opts, target, convert, keepAliases = false) {
     if (r.skip) { rep.nodes.push({ item: name, target, reason: r.skip }); continue; }
     if (r.approx && r.approx.length) rep.approx.push({ item: name, target, reason: r.approx.join('；') });
     exported.add(name); outs.set(name, r.out);
+    if (r.needs && r.needs.length) needs.set(name, r.needs);
   }
   const ok = n => !!builtinName(n) || !!aliasOf(model, n) || exported.has(n) || needGroups.has(n);
   pruneByUpstream(exported, name => getParam(model.proxies.get(name), 'underlying-proxy'), ok,
     (name, up) => rep.nodes.push({ item: name, target, reason: REASON.upstream(up) }));
-  return { exported, outs, needGroups };
+  return { exported, outs, needs, needGroups };
+}
+
+/**
+ * 同类说明的节点在报告中合为一条（target 为客户端 id）。add(分组键, 节点名, 特性 key 列表, reason) 登记一个节点，
+ * reason(节点数, 组内全部特性 key 的集合) 给出这一组的说明，取这一组第一次登记时的；done() 为每组写一条近似转换，
+ * 项目列出前三个节点名，更多时加「等」（见 listFew）。
+ */
+export function nodeSummary(model, target) {
+  const groups = new Map();
+  return {
+    add(key, name, keys, reason) {
+      if (!groups.has(key)) groups.set(key, { names: [], keys: new Set(), reason });
+      const g = groups.get(key);
+      g.names.push(name);
+      keys.forEach(k => g.keys.add(k));
+    },
+    done() {
+      for (const g of groups.values()) model.report.approx.push({ item: listFew(g.names, ' 等'), target, reason: g.reason(g.names.length, g.keys) });
+    },
+  };
+}
+
+/**
+ * 分级节点自身的门槛（target 为客户端 id）：needs 为节点名 → 用到的分级特性（见 exportNodes），只计门槛高于 floor 的特性
+ * （floor 为空时全部计入），没有这样的特性的节点不分级。返回 Map(输出名 → {key, at, since, keys})：key、at、since 为其中门槛最高的
+ * 特性（见 topFeature），keys 为计入的特性。
+ */
+export function ownGates(target, exported, needs, names, floor = '') {
+  const own = new Map();
+  for (const [src, keys] of needs) {
+    if (!exported.has(src)) continue;
+    const high = floor ? keys.filter(k => compareVersion(gateOf(target, k), floor) > 0) : keys;
+    if (high.length) own.set(names.of(src), Object.assign(topFeature(target, high), { keys: high }));
+  }
+  return own;
+}
+
+/**
+ * 有门槛的节点按门槛与原因合并写进报告（见 nodeSummary）：门槛来自节点自身特性的（own，见 ownGates）说明特性与起始版本，
+ * 来自前置代理的说明前置代理需要的版本。at(输出名) 为节点的门槛（见 gates.js 的 policyGates）。返回用到的分级特性（键的列表）。
+ */
+export function reportGated(model, target, exported, names, own, at) {
+  const features = new Set(), sum = nodeSummary(model, target);
+  for (const src of exported) {
+    const name = names.of(src), v = at(name);
+    if (!v) continue;
+    const mine = own.get(name);
+    if (mine) mine.keys.forEach(k => features.add(k));
+    if (mine && mine.at === v) sum.add('node ' + v, src, mine.keys, (n, keys) => REASON.versionNode(n, mine.since, titlesText(target, keys, '或')));
+    else sum.add('upstream ' + v, src, [], n => REASON.versionUpstream(n, versionText(target, v)));
+  }
+  sum.done();
+  return Array.from(features);
 }
 
 // ───────────────────────────── 策略组 ─────────────────────────────
@@ -342,7 +404,7 @@ export function rulesetRefs(model) {
     },
     url(fmt, id, extra) {
       allow.add(id);
-      return AETHER + 'rules/' + fmt + '/' + id + (extra ? '/' + extra : '') + '.list';
+      return aetherUrl('rules/' + fmt + '/' + id + (extra ? '/' + extra : '') + '.list');
     },
     /** 一段已转换好的规则（[Rule] 中连续的普通规则）作为规则集文件提供，返回其地址。 */
     segment(fmt, rows) {
@@ -350,7 +412,7 @@ export function rulesetRefs(model) {
       const id = RULESET_ID.segment + hash(fmt + '\n' + text);
       segs[id] = text;
       allow.add(id);
-      return AETHER + 'rules/' + fmt + '/' + id + '.list';
+      return aetherUrl('rules/' + fmt + '/' + id + '.list');
     },
     dump() { return { allow: Array.from(allow), inline: Object.fromEntries(Object.entries(inline).filter(([id]) => allow.has(id))), segs }; },
   };

@@ -2,7 +2,7 @@
  *   jsc：/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/run.cjs（在仓库根目录执行；加参数 -- dump 时打印样例输出）
  *   node：node tests/run.cjs [输出目录]（写出样例输出）
  * 样例输出为各客户端的 sample.<id>.<扩展名>（如 sample.surge.conf、sample.clash.yaml），以及把规则集逐行展开为顶层规则的
- * sample.clash.strict.yaml；两份 Clash 配置供 CI 用 mihomo -t 校验。
+ * sample.clash.strict.yaml；两份 Clash 配置供 CI 用 mihomo -t 校验。Surge 样例为发布时的 REQUIREMENT 写法，其他客户端的样例按最新版本渲染。
  */
 (function () {
   const isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
@@ -33,8 +33,7 @@
 
   // SS-2022：按加密方式校验密钥长度（多段密钥逐段校验）
   {
-    const ctx = { minCore: () => {} };
-    const clashOf = line => A.nodeToClash(A.surgeProxyToNode(A.parseProxyLine(line)).node, ctx);
+    const clashOf = line => A.nodeToClash(A.surgeProxyToNode(A.parseProxyLine(line)).node);
     const bad = clashOf('S = ss, 198.51.100.11, 1, encrypt-method=2022-blake3-aes-256-gcm, password=AAECAwQFBgcICQoLDA0ODw==');
     ok(bad.skip && /32 字节/.test(bad.skip), 'SS-2022 密钥长度不对时跳过');
     const good = clashOf('S = ss, 198.51.100.11, 1, encrypt-method=2022-blake3-aes-128-gcm, password=AAECAwQFBgcICQoLDA0ODw==:AAECAwQFBgcICQoLDA0ODw==');
@@ -44,6 +43,14 @@
   // ── 完整生成 ──
   const conf = readText('tests/fixtures/sample.conf');
   const sections = A.splitSections(conf);
+  // 订阅写入的节点：本机 Surge 6.12 写入时不带 TLS 指纹与 ECH，保存的节点对象带有这两项
+  const ECH = 'AET+DQBAAQAgACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAEAAEAAQARY292ZXIuZXhhbXBsZS5jb20AAA==';
+  const SUB_NODE = { name: 'Sub-ECH', type: 'trojan', server: 'ech.example.com', port: 443, password: 'epw', sni: 'ech.example.com', 'client-fingerprint': 'chrome', 'ech-opts': { enable: true, config: ECH } };
+  const withSub = s => Object.assign(s, {
+    Proxy: s.Proxy + '\nSub-ECH = trojan, ech.example.com, 443, password=epw, sni=ech.example.com',
+    'Proxy Group': s['Proxy Group'].replace(', Chain-O\n', ', Chain-O, Sub-ECH\n'),
+  });
+  withSub(sections);
   const ext = [
     '[General]', 'x = 1', '[Proxy]',
     'Traffic: 1 GB | 100 GB = trojan, x.example.com, 443, password=a',
@@ -60,7 +67,7 @@
     HK: R(AP.slice(0, 2)), US: R(AP.slice(2)),
     LB: R(['TROJAN-I', 'VMESS-H']),
     SMART: R(['TROJAN-I', 'VMESS-H']),
-    Manual: R(['HTTP-A', 'HTTPS-B', 'SOCKS-C', 'SOCKS-TLS-D', 'SS-E', 'SS-F', 'SS-BAD', 'SNELL-G', 'SNELL-V2', 'VMESS-H', 'VMESS-OLD', 'VLESS-R', 'VLESS-G', 'TROJAN-I', 'TUIC-J', 'TUIC5-K', 'HY2-L', 'ANY-M', 'TT-N', 'H2C', 'EXT', 'WG', 'Chain-O']),
+    Manual: R(['HTTP-A', 'HTTPS-B', 'SOCKS-C', 'SOCKS-TLS-D', 'SS-E', 'SS-F', 'SS-BAD', 'SNELL-G', 'SNELL-V2', 'VMESS-H', 'VMESS-OLD', 'VLESS-R', 'VLESS-G', 'TROJAN-I', 'TUIC-J', 'TUIC5-K', 'HY2-L', 'ANY-M', 'TT-N', 'H2C', 'EXT', 'WG', 'Chain-O', 'Sub-ECH']),
     OnlyBad: R(['EXT', 'H2C']),
     Final: [{ name: 'Proxies', isGroup: true }].concat(R(['DIRECT'])),
   };
@@ -71,9 +78,16 @@
     'https://rules.example.com/ads.txt': { text: '# ads\n.ads.example.com\ntracker.example.com' },
   };
   const input = { sections, resolvedGroups: resolved, externalLists: { Airport: { text: ext } }, rulesets };
-  const res = A.generate(input);
-  const surgeText = res.outputs.surge.text, clashText = res.outputs.clash.text;
-  A.TARGETS.filter(t => !t.aux).forEach(t => writeText('sample.' + t.id + '.' + t.file.split('.').pop(), res.outputs[t.id].text));
+  const res = A.generate(input, { nodeOverrides: new Map([['Sub-ECH', SUB_NODE]]) });
+  const surgeText = res.outputs.surge.text, clashText = A.renderFor(res.outputs.clash.text, Infinity);
+  A.TARGETS.filter(t => !t.aux).forEach(t => writeText('sample.' + t.id + '.' + t.file.split('.').pop(), A.renderFor(res.outputs[t.id].text, Infinity)));
+
+  // 分级特性：Surge 托管配置中订阅节点的新写法用行首形式（不认识 REQUIREMENT 的旧版本整行当注释），旧写法用行尾形式
+  {
+    const sub = surgeText.split('\n').filter(l => l.includes('Sub-ECH = '));
+    eq(sub, ['#!REQUIREMENT CORE_VERSION>=6013000 Sub-ECH = trojan, ech.example.com, 443, password=epw, sni=ech.example.com, client-fingerprint=chromium-155, ech-config=' + ECH,
+      'Sub-ECH = trojan, ech.example.com, 443, password=epw, sni=ech.example.com //!REQUIREMENT CORE_VERSION<6013000'], 'Surge：订阅节点按版本写成新旧两行');
+  }
 
   // Shadowrocket 的 [Proxy] 只认一部分 Surge 参数名（按 Shadowrocket 2.2.93 实测）
   {
@@ -187,7 +201,7 @@
   // 自检：OnlyBad 被规则引用且为空 → 不通过
   ok(!res.check.ok && res.check.reasons.some(x => /OnlyBad/.test(x)), '自检拦住被规则引用的空策略组');
   // 去掉这条规则后自检通过
-  const sections2 = A.splitSections(conf.replace('DOMAIN,bad.example.com,OnlyBad\n', ''));
+  const sections2 = withSub(A.splitSections(conf.replace('DOMAIN,bad.example.com,OnlyBad\n', '')));
   const res2 = A.generate({ sections: sections2, resolvedGroups: resolved, externalLists: { Airport: { text: ext } }, rulesets });
   ok(res2.check.ok, '自检通过：' + JSON.stringify(res2.check.reasons));
   // 节点数骤降

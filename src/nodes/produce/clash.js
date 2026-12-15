@@ -1,6 +1,6 @@
 /**
  * 节点 → Clash 配置的 proxies 条目。
- * 节点模型本身采用 mihomo 内核的字段命名，这里负责内核专属的校验、默认值与最低内核版本推断：
+ * 节点模型本身采用 mihomo 内核的字段命名，这里负责内核专属的校验、默认值，以及节点用到的需要较新内核的特性（分级特性，门槛见 features.js）：
  * mihomo 遇到无法初始化的节点会拒绝加载整份配置，因此能在生成阶段发现的问题都在这里跳过并说明原因。
  */
 import { ss2022KeyIssue } from '../model.js';
@@ -11,11 +11,11 @@ const SS_CIPHERS = new Set(['aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr', 'aes-12
   'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', 'chacha8-ietf-poly1305', 'xchacha8-ietf-poly1305', '2022-blake3-aes-128-gcm',
   '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305', 'rc4-md5', 'none']);
 
-/** 节点 → {out, approx} 或 {skip}。ctx.minCore(版本) 用于记录所需的最低内核版本。 */
-export function nodeToClash(node, ctx) {
+/** 节点 → {out, approx, needs（用到的分级特性的键）} 或 {skip}。 */
+export function nodeToClash(node) {
   const o = JSON.parse(JSON.stringify(node));
-  const approx = [];
-  const need = v => ctx && ctx.minCore && ctx.minCore(v);
+  const approx = [], needs = [];
+  const need = key => { if (!needs.includes(key)) needs.push(key); };
   switch (o.type) {
     case 'ss': {
       if (!SS_CIPHERS.has(o.cipher)) return { skip: REASON.cipher(o.cipher) };
@@ -31,25 +31,25 @@ export function nodeToClash(node, ctx) {
         if (!o['client-fingerprint']) o['client-fingerprint'] = 'chrome';
       }
       if (o.udp && !o['packet-encoding']) o['packet-encoding'] = 'xudp';
-      if (o.encryption) need('1.19.13');
+      if (o.encryption) need('vless-encryption');
       break;
     case 'hysteria2':
       if (o.ports && o.ports.split(',').length > 28) return { skip: '端口跳跃超过 28 段' };
       if (!(o.up && o.down)) { delete o.up; delete o.down; }
-      if (o.obfs === 'gecko') need('1.19.26');
+      if (o.obfs === 'gecko') need('hysteria2-gecko');
       break;
     case 'tuic':
       if (o.ports) { approx.push('TUIC 不支持端口跳跃，只使用主端口'); delete o.ports; }
       break;
     case 'snell':
-      if (o.version >= 6) need('1.19.34'); else if (o.version >= 4) need('1.19.26');
+      if (o.version >= 6) need('snell-v6'); else if (o.version >= 4) need('snell-v4');
       break;
-    case 'anytls': need('1.19.3'); break;
-    case 'trusttunnel': need('1.19.21'); break;
+    case 'anytls': need('anytls'); break;
+    case 'trusttunnel': need('trusttunnel'); break;
     default: break;
   }
-  if (o.network === 'xhttp') need('1.19.22');
-  if (o['ech-opts']) need('1.19.9');
-  if (o['shadow-tls-opts']) need('1.19.29');
-  return { out: o, approx };
+  if (o.network === 'xhttp') need('xhttp');
+  if (o['ech-opts']) need('ech');
+  if (o['shadow-tls-opts']) need('shadow-tls');
+  return { out: o, approx, needs };
 }
