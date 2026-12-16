@@ -4,6 +4,12 @@
  * 节点是一个普通对象，字段命名与 mihomo 的 proxies 配置一致（文档最完整、覆盖协议最多），例如：
  *   { name, type, server, port, udp, tfo, tls, sni, 'skip-cert-verify', alpn, 'client-fingerprint',
  *     network, 'ws-opts', 'grpc-opts', 'h2-opts', 'http-opts', 'xhttp-opts', 'reality-opts', ... }
+ * mihomo 没有的字段按同样的风格命名：
+ *   'reality-opts' 中的 'mldsa65-verify'：REALITY 服务器的 ML-DSA-65 公钥，即分享链接的 pqv，为 URL 安全、不带补位符的 Base64
+ *     （Xray 按这种写法解码 pqv）；
+ *   TrustTunnel 的 'client-random-prefix'：ClientHello 随机数前缀，<hex>[/<mask>]；
+ *   'surge-client-fingerprint'：来自 Surge 写法的节点中 client-fingerprint 的原值（apple-26、chromium-155、auto、none），生成 Surge 写法时使用，
+ *     'client-fingerprint' 为它对应的通用取值，供其他客户端使用。
  * 订阅中的节点由各解析器转换成这种对象，再经 normalizeNode 统一做类型整理与校验；Surge 配置中的节点经 surgeProxyToNode
  * （parse/surge.js）转为同样字段的对象。各生成器读取的都是这两种节点。
  */

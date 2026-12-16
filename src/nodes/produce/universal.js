@@ -65,7 +65,7 @@ function vlessUri(n) {
   const r = n['reality-opts'];
   const pairs = [['encryption', n.encryption || 'none'], ['security', r ? 'reality' : n.tls ? 'tls' : 'none'], ['flow', n.flow]];
   if (n.tls) pairs.push(...tlsPairs(n));
-  if (r) pairs.push(['pbk', r['public-key']], ['sid', r['short-id']]);
+  if (r) pairs.push(['pbk', r['public-key']], ['sid', r['short-id']], ['pqv', r['mldsa65-verify']]);
   pairs.push(...transportPairs(n));
   return { out: 'vless://' + n.uuid + '@' + hostPort(n.server, n.port) + buildQuery(pairs) + tag(n) };
 }

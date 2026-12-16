@@ -8,8 +8,8 @@ import { REASON } from '../../targets/reason.js';
 const SS_CIPHERS = new Set(['aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'aes-128-cfb', 'aes-192-cfb', 'aes-256-cfb', 'aes-128-ctr', 'aes-192-ctr',
   'aes-256-ctr', 'rc4-md5', 'chacha20', 'chacha20-ietf', 'xchacha20', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
   '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm']);
-/** Stash 没有、生成时去掉的节点字段。 */
-const DROP = ['tfo', 'mptcp', 'ip-version', 'name-cert-verify', 'disable-sni', 'smux', 'routing-mark', 'interface-name'];
+/** Stash 没有、生成时去掉的节点字段（surge-client-fingerprint 只用于生成 Surge 写法，见 model.js）。 */
+const DROP = ['tfo', 'mptcp', 'ip-version', 'name-cert-verify', 'disable-sni', 'smux', 'routing-mark', 'interface-name', 'surge-client-fingerprint'];
 
 /** 节点 → {out, approx} 或 {skip}。 */
 export function nodeToStash(node) {
@@ -34,6 +34,10 @@ export function nodeToStash(node) {
     }
     case 'vless':
       if (o.servername) { o.sni = o.servername; delete o.servername; }
+      if (o['reality-opts'] && o['reality-opts']['mldsa65-verify']) { delete o['reality-opts']['mldsa65-verify']; approx.push(REASON.mldsa65); }
+      break;
+    case 'trusttunnel':
+      if (o['client-random-prefix']) return { skip: REASON.randomPrefix() };
       break;
     case 'hysteria2':
       o.auth = o.password; delete o.password;

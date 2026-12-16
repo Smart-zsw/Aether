@@ -21,6 +21,7 @@ import { REASON } from './reason.js';
 import {
   PROXY_DROP_FOR_IOS, aliasOf, builtinPolicy, claimNames, eachRule, exportNodes, groupPolicies, headerComment, hostSection, isHttpUrl,
   isRulesetRule, namer, passthroughSections, policyMapper, reportGroup, reportRewrites, rulesetRefs, shortRule, subnetDefault, subnetEntries,
+  wireguardSections,
 } from './common.js';
 
 /** 节点参数被去掉时不必提示的项（客户端以默认行为处理，不影响连通）。 */
@@ -43,6 +44,8 @@ function dialectProxy(C, model, p) {
   if (upBuiltin && builtinPolicy(C.builtins, upBuiltin) === null) return { skip: REASON.upstream(up) };
   const approx = [];
   let params = p.params.filter(([k]) => !PROXY_DROP_FOR_IOS.has(k));
+  // Surfboard 与 Shadowrocket 都没有 REALITY 的 ML-DSA-65 签名验证，去掉后不校验签名，照常连接
+  if (getParam(p, 'reality-mldsa65-verify')) { params = params.filter(([k]) => k !== 'reality-mldsa65-verify'); approx.push(REASON.mldsa65); }
   if (C.params) {
     if (getParam(p, 'shadow-tls-password')) return { skip: '不支持 Shadow TLS' };
     if (type === 'ss' && !C.ssCiphers.has(String(getParam(p, 'encrypt-method') || '').toLowerCase())) return { skip: REASON.cipher(getParam(p, 'encrypt-method')) };
@@ -132,15 +135,7 @@ export function buildSurgeDialect(C, model, opts = {}) {
   const out = [headerComment(), '', '[General]', ...C.general(model), '', '[Proxy]'];
   for (const name of exported) out.push(proxyLine(C, outs.get(name), names.of(name), policy));
   out.push('', '[Proxy Group]', ...groupLines, '', '[Rule]', ...ruleLines);
-  if (opts.exportSecrets && C.wireguardSections) {
-    for (const name of exported) {
-      const p = model.proxies.get(name);
-      const sec = p.type === 'wireguard' && getParam(p, 'section-name');
-      if (!sec || !model.wireguard[sec]) continue;
-      out.push('', '[WireGuard ' + sec + ']');
-      model.wireguard[sec].filter(kv => !/^(client-id|prefer-ipv6)$/.test(kv.key)).forEach(kv => out.push(kv.key + ' = ' + kv.value));
-    }
-  }
+  if (opts.exportSecrets && C.wireguardSections) out.push(...wireguardSections(model, exported, ['client-id', 'prefer-ipv6']));
   out.push(...hostSection(model, ID, C.hostSetKeys));
   if (C.passthrough) out.push(...passthroughSections(model, ID));
   else reportRewrites(model, ID);

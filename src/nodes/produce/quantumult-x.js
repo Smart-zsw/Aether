@@ -34,7 +34,10 @@ export function nodeToQuantumultX(n) {
   const tlsExtra = () => {
     if (n.fingerprint) add('tls-cert-sha256', n.fingerprint);
     if (n.alpn && n.alpn.length) { const h = alpnHex(n.alpn); if (h) add('tls-alpn', h); }
-    if (n['reality-opts']) { add('reality-base64-pubkey', n['reality-opts']['public-key']); add('reality-hex-shortid', n['reality-opts']['short-id'] || ''); }
+    if (n['reality-opts']) {
+      add('reality-base64-pubkey', n['reality-opts']['public-key']); add('reality-hex-shortid', n['reality-opts']['short-id'] || '');
+      if (n['reality-opts']['mldsa65-verify']) approx.push(REASON.mldsa65);
+    }
     if (n['ech-opts']) approx.push(REASON.ech);
   };
   // vmess / vless / ss(v2ray-plugin) 的传输与 TLS：obfs=ws|wss|over-tls|http，SNI 与 WebSocket Host 共用 obfs-host

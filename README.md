@@ -49,10 +49,10 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 | SSH（密码认证） | ✅ | 🔑 | 🔑 | — | — | — | — | — |
 | ShadowsocksR、Hysteria、WireGuard | — | — | — | — | — | — | — | — |
 
-- Shadowsocks 限 Surge 支持的加密方式与插件（obfs、Shadow TLS）；VLESS 支持 REALITY，Trojan 不支持。各客户端不支持的传输方式与参数（如 Quantumult X 的 gRPC、Loon 3.5.3 的 XHTTP）列入导出报告。
+- Shadowsocks 限 Surge 支持的加密方式与插件（obfs、Shadow TLS）；VLESS 支持 REALITY，Trojan 不支持。REALITY 的 ML-DSA-65 签名验证（链接中的 `pqv`）只有 Surge 与通用订阅保留，其他客户端不校验签名，列入导出报告。各客户端不支持的传输方式与参数（如 Quantumult X 的 gRPC、Loon 3.5.3 的 XHTTP）列入导出报告。
 - Quantumult X 1.9.0 起支持 Hysteria2，更早的版本拉取时不包含 Hysteria2 节点；Hysteria2 的端口跳跃无法写入 Shadowrocket 配置，只使用主端口。
-- Surge 列为写入本机配置；托管配置不包含 TrustTunnel（Surge iOS 不支持），SSH 节点同样需要 🔑。使用 Surge 密钥库私钥认证的 SSH 节点只导出到 Surge 托管配置。
-- 本机手动配置的 WireGuard 节点（带 `[WireGuard]` 段）开启 🔑 后导出到 Surge 托管配置与 Surfboard。
+- Surge 列为写入本机配置；托管配置不包含 TrustTunnel（Surge iOS 不支持），SSH 节点同样需要 🔑。带 `client-random-prefix` 的 TrustTunnel 节点需要 Surge Mac 6.13 起才写入本机配置，不导出到 Clash 与 Stash（不带前缀无法连接）。使用 Surge 密钥库私钥认证的 SSH 节点只导出到 Surge 托管配置。
+- 本机手动配置的 WireGuard 节点（带 `[WireGuard]` 段）开启 🔑 后导出到 Surge 托管配置与 Surfboard，段中只作用于本机的 `peer-passthrough-ports` 不导出。段中用 `private-key-keystore-name` 引用私钥时，私钥在配置的 `[Keystore]` 中的，导出时直接写入私钥；私钥保存在设备钥匙串中的节点不导出。
 - 🔑：需在设置中开启「导出含私钥的节点」。
 
 **客户端**：
@@ -147,7 +147,7 @@ FINAL,节点选择,dns-failed
 
 - **处理顺序**：下载解析 → 该机场的规则（作用于机场原名）→ 全局规则（作用于合并后的列表）→ 重名自动加序号 → 生成 Surge 写法写入 `[Proxy]`。
 - **订阅更新**：自动更新的订阅每天 1:00 更新，Surge 启动时补更超过 20 小时未更新的订阅；网络错误重试一次；下载失败或只返回提示信息时保留上次的节点。是否自动更新先看订阅自身的设置，设为「跟随全局」（新建订阅的默认）时按「设置」中的「订阅默认每日自动更新」；链接只在短时间内有效、或要在机场网站上操作后才生效的机场，可以关闭全局默认或单个订阅的自动更新，改为手动更新。
-- **按客户端版本启用**：需要较新客户端版本的特性（Surge iOS 6.1 / Mac 6.13 起的 TLS 指纹与 ECH、Quantumult X 1.9.0 起的 Hysteria2、较新 mihomo 内核才支持的协议与参数）只提供给版本够的客户端，客户端升级后下次更新配置即生效；Quantumult X 升级后需重新下载主配置。Surge 托管配置中，用到 TLS 指纹或 ECH 的订阅节点写成新旧两行，以 `#!REQUIREMENT` 由各台 Surge 自行选用，旧版本去掉这些参数照常连接；其他客户端按拉取时 User-Agent 中的版本提供，识别不出版本时 Quantumult X 按旧版本处理，Clash 按最新内核处理（Clash 配置首部注释写有所需的最低内核版本）。也可以在订阅地址后加 `?client=<客户端>/<版本号>` 指定版本，如 `?client=quantumult-x/1.9.0`、`?client=clash/1.19.34`：参数优先于 User-Agent，版本号只含数字和点，无效时忽略；Quantumult X 主配置引用的节点与规则资源地址会带上同一个参数。Surge 由客户端自行判断版本，不需要这个参数。发布前对每个版本区间分别校验；用到的特性与门槛显示在发布页，「客户端订阅」中可看到最近一次拉取的客户端版本，以及版本来自地址参数还是自动识别。
+- **按客户端版本启用**：需要较新客户端版本的特性（Surge iOS 6.1 / Mac 6.13 起的 TLS 指纹、ECH 与 REALITY ML-DSA-65 验证、Quantumult X 1.9.0 起的 Hysteria2、较新 mihomo 内核才支持的协议与参数）只提供给版本够的客户端，客户端升级后下次更新配置即生效；Quantumult X 升级后需重新下载主配置。Surge 托管配置中，用到这些参数的订阅节点写成新旧两行，以 `#!REQUIREMENT` 由各台 Surge 自行选用，旧版本去掉这些参数照常连接；其他客户端按拉取时 User-Agent 中的版本提供，识别不出版本时 Quantumult X 按旧版本处理，Clash 按最新内核处理（Clash 配置首部注释写有所需的最低内核版本）。也可以在订阅地址后加 `?client=<客户端>/<版本号>` 指定版本，如 `?client=quantumult-x/1.9.0`、`?client=clash/1.19.34`：参数优先于 User-Agent，版本号只含数字和点，无效时忽略；Quantumult X 主配置引用的节点与规则资源地址会带上同一个参数。Surge 由客户端自行判断版本，不需要这个参数。发布前对每个版本区间分别校验；用到的特性与门槛显示在发布页，「客户端订阅」中可看到最近一次拉取的客户端版本，以及版本来自地址参数还是自动识别。
 - **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<客户端>/Aether.<扩展名>`，例如 `surge/Aether.conf`、`clash/Aether.yaml`，完整地址见管理页「客户端订阅」。
 - **规则集**：客户端能直接读取的规则集原样分发原地址；需要转换时（Quantumult X 的全部规则集、Loon 与 Stash 的 DOMAIN-SET、含客户端不支持条目的规则集等）由 Aether 按客户端格式转换后提供，内容与本机 Surge 当前使用的一致。Clash 配置把规则集按类别转换后直接写入配置。
 - **远程引用**：用 `#!include` 引用的段按展开后的内容导出，其他设备无需访问被引用的地址。

@@ -2,7 +2,7 @@
  * 节点链接解析：ss、ssr、vmess、vless、trojan、hysteria、hysteria2/hy2、tuic、wireguard/wg、anytls、socks、http(s)。
  * 每个解析器返回 mihomo 字段命名的节点对象（未规范化），无法识别时抛出 Error。
  */
-import { decodeBase64 } from '../../util/base64.js';
+import { decodeBase64, toUrlSafeBase64 } from '../../util/base64.js';
 import { parseUri, pctDecode } from '../../util/uri.js';
 import { toBool, isUuid } from '../model.js';
 
@@ -184,7 +184,7 @@ function parseVLESS(s) {
     applyTls(n, p, { sniKey: 'servername' });
     if (sec === 'reality') {
       if (!p.pbk) throw new Error('REALITY 缺少公钥');
-      n['reality-opts'] = { 'public-key': p.pbk, 'short-id': p.sid || undefined };
+      n['reality-opts'] = { 'public-key': p.pbk, 'short-id': p.sid || undefined, 'mldsa65-verify': p.pqv ? toUrlSafeBase64(p.pqv) : undefined };
     }
   }
   applyTransport(n, p);

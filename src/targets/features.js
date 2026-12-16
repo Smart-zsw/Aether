@@ -3,13 +3,14 @@
  * 生成器按特性的版本门槛给相关的行标上版本区间（见 gates.js）：版本够的客户端用上新特性，版本不够的自动忽略，
  * 客户端升级后下次更新配置即生效。Quantumult X 的主配置由用户下载、不会自动更新，Quantumult X 升级后需重新下载主配置。
  * 一项分级特性要在这张表中登记，并由节点的生成处报告节点用到的特性 key：Clash 与 Quantumult X 为生成结果中的 needs
- * （nodeToClash、nodeToQuantumultX），Surge 为 nodeToSurge 中的 feature。表中没有的 id 按没有分级特性、识别不出版本处理，即使用最新写法。
+ * （nodeToClash、nodeToQuantumultX），Surge 为 nodeToSurge 中的 feature。省略后无法连接的参数（Surge 的 trusttunnel-client-random-prefix）
+ * 只在表中登记门槛，由 nodeToSurge 按目标版本写入或跳过节点，不报告。表中没有的 id 按没有分级特性、识别不出版本处理，即使用最新写法。
  *
  * 每项的字段：
  *   detect(ua)：从 User-Agent 识别 {version}，不是这个客户端时为 null，未设置时总是 null。版本号只认两段或三段点分数字；
  *     Surge 与 Shadowrocket 的 User-Agent 里是构建号而不是版本号，只识别客户端，version 为 null。Loon 的 User-Agent 也可能是构建号
  *     （如 Loon/889），不带点，不会被当作版本号，识别结果为 null。
- *   features：[{key, title, min}]，min 为开始支持的版本，按平台区分时写 {mac, ios}。
+ *   features：[{key, title, min}]，min 为开始支持的版本，按平台区分时写 {mac, ios}，只有一个平台支持时只写该平台。
  *   base：生成的配置整体要求的最低版本；requires：{key: 版本}，用到时把最低版本提高到该版本的写法（不分级），见 requiredOf。
  *   unknown：识别不出版本时按哪个版本处理，OLDEST（不用任何分级特性）或 NEWEST（全部使用）。
  *   param：是否接受订阅地址中的 client 参数（见 clientOf），未设置时接受。
@@ -41,8 +42,8 @@ function surgeCore(v) {
 const SURGE_6013 = { mac: '6.13.0', ios: '6.1.0' };
 
 const short = v => String(v).replace(/\.0$/, '');
-/** 按平台区分的门槛的写法，如「iOS 6.1 / Mac 6.13」。 */
-const platformText = min => 'iOS ' + short(min.ios) + ' / Mac ' + short(min.mac);
+/** 按平台区分的门槛的写法，如「iOS 6.1 / Mac 6.13」，只有 Mac 支持时为「Mac 6.13」。 */
+const platformText = min => (min.ios ? 'iOS ' + short(min.ios) + ' / ' : '') + 'Mac ' + short(min.mac);
 
 const FEATURES = {
   surge: {
@@ -50,6 +51,9 @@ const FEATURES = {
     features: [
       { key: 'tls-fingerprint', title: 'TLS 指纹', min: SURGE_6013 },
       { key: 'ech', title: 'ECH', min: SURGE_6013 },
+      { key: 'reality-mldsa65', title: 'REALITY ML-DSA-65 验证', min: SURGE_6013 },
+      // Surge iOS 不支持 TrustTunnel
+      { key: 'trusttunnel-client-random-prefix', title: 'TrustTunnel client-random-prefix', min: { mac: SURGE_6013.mac } },
     ],
     unknown: OLDEST,
     param: false,

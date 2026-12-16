@@ -72,8 +72,10 @@ function rewriteParams(type, params) {
     if (Object.keys(P).some(k => /^xhttp-/.test(k) && !/^xhttp-(path|host)$/.test(k))) approx.push('XHTTP 只保留路径与 Host');
   }
   if (P['ws-http-upgrade'] && /^(true|1)$/i.test(P['ws-http-upgrade'])) return { skip: '配置中的 HTTPUpgrade 写法未确认' };
-  if (P['client-fingerprint'] && /^chrom/i.test(P['client-fingerprint'])) add('tlsProfile', 'chrome');
-  else if (P['client-fingerprint']) approx.push(REASON.noEquivalent('TLS 指纹 ' + P['client-fingerprint']));
+  // Surge 的 client-fingerprint 中只有 chromium-155 有对应的 tlsProfile；none 表示不设指纹（与 parse/surge.js 一致），不写 tlsProfile
+  const fp = P['client-fingerprint'];
+  if (fp && /^chrom/i.test(fp)) add('tlsProfile', 'chrome');
+  else if (fp && fp !== 'none') approx.push(REASON.noEquivalent('TLS 指纹 ' + fp));
   if (P['ech-config']) approx.push('ECH 写法与 Surge 不同，已去掉');
   return { type: outType, params: out, approx };
 }

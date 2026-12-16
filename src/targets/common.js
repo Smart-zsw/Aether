@@ -6,6 +6,7 @@ import { getGP, groupMembers, computeClosure, pruneByUpstream } from '../surge/m
 import { ALIAS_TYPES, LAN_RULESET, builtinName, getParam, kvGet, parseKV } from '../surge/parse.js';
 import { bool, compareVersion, hasOwn, hash, isComment, lineSafe, lines, listFew, maskUrl, splitTop, unq } from '../util/text.js';
 import { VERSION } from '../version.js';
+import { hexToBase64 } from '../util/base64.js';
 import { surgeProxyToNode } from '../nodes/parse/surge.js';
 import { REASON } from './reason.js';
 import { gateOf, titlesText, topFeature, versionText } from './features.js';
@@ -106,12 +107,66 @@ export const PROXY_DROP_FOR_IOS = new Set(['interface', 'allow-other-interface',
 /** 含私钥或登录密码的节点类型（WireGuard、SSH），开启「导出含私钥的节点」后才导出。 */
 const SECRET_TYPES = new Set(['wireguard', 'ssh']);
 
-/** 所有客户端都不导出的节点：external 仅 macOS 可用，Tailscale 与本机设备绑定，含私钥的类型未开启导出。返回原因或 null。 */
-function platformSkip(p, opts) {
+/**
+ * 配置 [Keystore] 中名为 name 的 WireGuard 私钥条目（name = type=wireguard-private-key, base64=<私钥>）中的私钥，
+ * 写成标准 Base64：条目中的私钥可以是标准 Base64，也可以是 64 位十六进制（Surge 回写时用十六进制）。
+ * 没有这个条目时为 null，条目不是带 base64 的 wireguard-private-key 时为 false。
+ */
+function keystoreWireguardKey(model, name) {
+  const v = kvGet(model.keystore, name);
+  if (v === undefined) return null;
+  const P = {};
+  for (const part of splitTop(v)) { const i = part.indexOf('='); if (i > 0) P[part.slice(0, i).trim()] = unq(part.slice(i + 1)); }
+  if (P.type !== 'wireguard-private-key' || !P.base64) return false;
+  return /^[0-9a-fA-F]{64}$/.test(P.base64) ? hexToBase64(P.base64) : P.base64;
+}
+
+/**
+ * WireGuard 节点引用的 [WireGuard] 段：{name, kvs}，没有时为 null。段用 private-key-keystore-name 引用私钥时另有 key：
+ * 配置 [Keystore] 中该条目的私钥（见 keystoreWireguardKey），条目不在配置中（私钥保存在设备钥匙串）时为 null，
+ * 条目在配置中但不是带 base64 的 wireguard-private-key 时为 false。
+ */
+function wireguardSection(model, p) {
+  const sec = p.type === 'wireguard' && getParam(p, 'section-name');
+  if (!sec || !hasOwn(model.wireguard, sec)) return null;
+  const kvs = model.wireguard[sec], ks = kvGet(kvs, 'private-key-keystore-name');
+  return ks === undefined ? { name: sec, kvs } : { name: sec, kvs, key: keystoreWireguardKey(model, ks) };
+}
+
+/**
+ * 所有客户端都不导出的节点：external 仅 macOS 可用，Tailscale 与本机设备绑定，WireGuard 段引用的私钥保存在设备钥匙串中
+ * （配置 [Keystore] 中没有这个条目，其他设备上没有这把私钥），含私钥的类型未开启导出。返回原因或 null。
+ */
+function platformSkip(model, p, opts) {
   if (p.type === 'external') return REASON.macOnly('external');
   if (p.type === 'tailscale') return REASON.deviceBound('Tailscale');
+  const wg = wireguardSection(model, p);
+  if (wg && wg.key === null) return REASON.wireguardKeychain;
+  if (wg && wg.key === false) return REASON.wireguardKeystoreInvalid;
   if (SECRET_TYPES.has(p.type) && !opts.exportSecrets) return REASON.secret;
   return null;
+}
+
+/** [WireGuard] 段中只作用于本机的参数：peer-passthrough-ports 作用于本机这些端口与对端之间的流量，导出时去掉。 */
+const WIREGUARD_LOCAL = new Set(['peer-passthrough-ports']);
+
+/**
+ * 导出的 WireGuard 节点引用的 [WireGuard] 段的行，多个节点引用同一段时只写一次。去掉只作用于本机的参数与 drop 中的参数；
+ * 私钥在配置 [Keystore] 中的，private-key-keystore-name 换成 private-key 直接写入私钥，导出的配置不依赖密钥库。
+ */
+export function wireguardSections(model, exported, drop = []) {
+  const out = [], done = new Set();
+  for (const name of exported) {
+    const wg = wireguardSection(model, model.proxies.get(name));
+    if (!wg || done.has(wg.name)) continue;
+    done.add(wg.name);
+    out.push('', '[WireGuard ' + wg.name + ']');
+    for (const kv of wg.kvs) {
+      if (WIREGUARD_LOCAL.has(kv.key) || drop.includes(kv.key)) continue;
+      out.push(kv.key === 'private-key-keystore-name' ? 'private-key = ' + wg.key : kv.key + ' = ' + kv.value);
+    }
+  }
+  return out;
 }
 
 /**
@@ -145,7 +200,7 @@ export function exportNodes(model, opts, target, convert, keepAliases = false) {
     const p = model.proxies.get(name);
     const override = opts.nodeOverrides && opts.nodeOverrides.get(name);
     if (!override && !keepAliases && aliasOf(model, name)) continue;
-    const skip = platformSkip(p, opts);
+    const skip = platformSkip(model, p, opts);
     const r = skip ? { skip } : convert(p, override);
     if (r.skip) { rep.nodes.push({ item: name, target, reason: r.skip }); continue; }
     if (r.approx && r.approx.length) rep.approx.push({ item: name, target, reason: r.approx.join('；') });

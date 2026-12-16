@@ -14,6 +14,8 @@ const SS_CIPHERS = new Set(['aes-128-ctr', 'aes-192-ctr', 'aes-256-ctr', 'aes-12
 /** 节点 → {out, approx, needs（用到的分级特性的键）} 或 {skip}。 */
 export function nodeToClash(node) {
   const o = JSON.parse(JSON.stringify(node));
+  // Surge 写法中指纹的原值只用于生成 Surge 写法（见 model.js）
+  delete o['surge-client-fingerprint'];
   const approx = [], needs = [];
   const need = key => { if (!needs.includes(key)) needs.push(key); };
   switch (o.type) {
@@ -29,6 +31,7 @@ export function nodeToClash(node) {
         if (!/^[A-Za-z0-9_-]{43}$/.test(r['public-key'] || '')) return { skip: 'REALITY 公钥格式无效，mihomo 将拒绝加载' };
         if (r['short-id'] && !/^([0-9a-fA-F]{2}){0,8}$/.test(r['short-id'])) return { skip: 'REALITY short-id 格式无效，mihomo 将拒绝加载' };
         if (!o['client-fingerprint']) o['client-fingerprint'] = 'chrome';
+        if (r['mldsa65-verify']) { delete r['mldsa65-verify']; approx.push(REASON.mldsa65); }
       }
       if (o.udp && !o['packet-encoding']) o['packet-encoding'] = 'xudp';
       if (o.encryption) need('vless-encryption');
@@ -45,7 +48,10 @@ export function nodeToClash(node) {
       if (o.version >= 6) need('snell-v6'); else if (o.version >= 4) need('snell-v4');
       break;
     case 'anytls': need('anytls'); break;
-    case 'trusttunnel': need('trusttunnel'); break;
+    case 'trusttunnel':
+      if (o['client-random-prefix']) return { skip: REASON.randomPrefix() };
+      need('trusttunnel');
+      break;
     default: break;
   }
   if (o.network === 'xhttp') need('xhttp');

@@ -38,7 +38,10 @@ export function nodeToLoon(n) {
     if (n['skip-cert-verify']) add('skip-cert-verify', 'true');
     if (n.alpn && n.alpn.length) add('alpn', n.alpn.join(','));
     if (n.fingerprint) add('tls-cert-sha256', n.fingerprint);
-    if (n['reality-opts']) { add('public-key', n['reality-opts']['public-key']); add('short-id', n['reality-opts']['short-id']); }
+    if (n['reality-opts']) {
+      add('public-key', n['reality-opts']['public-key']); add('short-id', n['reality-opts']['short-id']);
+      if (n['reality-opts']['mldsa65-verify']) approx.push(REASON.mldsa65);
+    }
     if (n['ech-opts']) approx.push(REASON.ech);
   };
   const transport = (allowed) => {

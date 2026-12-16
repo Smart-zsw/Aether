@@ -239,3 +239,27 @@ test('Clash：规则集里的逻辑规则引用自身时不会无限递归，按
   assert.ok(r.model.report.rulesets.some(x => x.target === 'clash' && x.reason === REASON.rulesetDropped(1)));
   assert.match(r.outputs.clash.text, /^ {6}- "x\.example\.com"$/m);
 });
+
+test('WireGuard：私钥在配置 [Keystore] 中时直接写入导出的段（十六进制转为标准 Base64），在设备钥匙串中时各客户端都不导出；同一段只写一次', () => {
+  const HEX = 'f8'.repeat(32);
+  const input = () => ({ sections: {
+    Proxy: 'KC = wireguard, section-name=Device\nWG = wireguard, section-name=Home\nWG2 = wireguard, section-name=Home',
+    'Proxy Group': 'G = select, KC, WG, WG2',
+    Rule: 'FINAL,G',
+    Keystore: 'home-key = type=wireguard-private-key, base64=' + HEX,
+    'WireGuard Device': 'private-key-keystore-name = device-key\nself-ip = 10.0.0.3\npeer = (public-key = PUB, allowed-ips = 0.0.0.0/0, endpoint = k.example.com:51820)',
+    'WireGuard Home': 'private-key-keystore-name = home-key\nself-ip = 10.0.0.2\npeer-passthrough-ports = 22\npeer = (public-key = PUB, allowed-ips = 0.0.0.0/0, endpoint = h.example.com:51820)',
+  } });
+  const r = generate(input(), { exportSecrets: true });
+  for (const target of Object.keys(r.outputs)) {
+    assert.ok(r.model.report.nodes.some(x => x.item === 'KC' && x.target === target && x.reason === REASON.wireguardKeychain), target);
+  }
+  for (const id of ['surge', 'surfboard']) {
+    const text = r.outputs[id].text;
+    assert.doesNotMatch(text, /Device|keystore-name|home-key|peer-passthrough-ports/, id);
+    assert.equal(text.match(/^\[WireGuard Home\]$/gm).length, 1, id);
+    assert.ok(text.includes('[WireGuard Home]\nprivate-key = ' + Buffer.from(HEX, 'hex').toString('base64') + '\nself-ip = 10.0.0.2\npeer = '), id);
+  }
+  const off = generate(input());
+  assert.ok(off.model.report.nodes.some(x => x.item === 'WG' && x.target === 'surge' && x.reason === REASON.secret));
+});

@@ -5,9 +5,14 @@
 import { ALIAS_TYPES, parseProxyLine } from '../../surge/parse.js';
 import { bool, hasOwn, unq } from '../../util/text.js';
 import { REASON } from '../../targets/reason.js';
+import { toUrlSafeBase64 } from '../../util/base64.js';
 
 const IP_VERSION = { dual: 'dual', 'v4-only': 'ipv4', 'v6-only': 'ipv6', 'prefer-v4': 'ipv4-prefer', 'prefer-v6': 'ipv6-prefer' };
-const CLIENT_FP = { 'apple-26': 'ios', 'chromium-155': 'chrome' };
+/**
+ * Surge 的 client-fingerprint → 节点模型中供其他客户端使用的 TLS 指纹：auto 为 Surge 推荐的指纹 apple-26，按 ios 对应；
+ * none 为普通的 ClientHello，不设指纹（值为 null）。原值另存在 surge-client-fingerprint，生成 Surge 写法时使用（见 produce/surge.js）。
+ */
+export const SURGE_CLIENT_FP = { 'apple-26': 'ios', 'chromium-155': 'chrome', auto: 'ios', none: null };
 
 function splitList(v) { return String(v).split(',').map(x => x.trim()).filter(Boolean); }
 function headerPairs(v, sep) {
@@ -39,7 +44,11 @@ export function surgeProxyToNode(p) {
     if (P['server-cert-fingerprint-sha256']) o.fingerprint = String(P['server-cert-fingerprint-sha256']).replace(/:/g, '').toLowerCase();
     if (P['server-cert-verify-name']) o['name-cert-verify'] = P['server-cert-verify-name'];
     if (P['alpn']) o.alpn = splitList(P['alpn']);
-    if (P['client-fingerprint'] && CLIENT_FP[P['client-fingerprint']]) o['client-fingerprint'] = CLIENT_FP[P['client-fingerprint']];
+    const fp = P['client-fingerprint'];
+    if (hasOwn(SURGE_CLIENT_FP, fp)) {
+      o['surge-client-fingerprint'] = fp;
+      if (SURGE_CLIENT_FP[fp]) o['client-fingerprint'] = SURGE_CLIENT_FP[fp];
+    }
     if (P['ech-config']) o['ech-opts'] = { enable: true, config: String(P['ech-config']).replace(/-/g, '+').replace(/_/g, '/') };
   };
   const ws = () => {
@@ -128,6 +137,7 @@ export function surgeProxyToNode(p) {
         o.tls = true;
         o['reality-opts'] = { 'public-key': P['reality-public-key'] };
         if (P['reality-short-id']) o['reality-opts']['short-id'] = P['reality-short-id'];
+        if (P['reality-mldsa65-verify']) o['reality-opts']['mldsa65-verify'] = toUrlSafeBase64(P['reality-mldsa65-verify']);
         tls();
       } else if (bool(P['tls'])) { o.tls = true; tls(); }
       if (bool(P['grpc'])) {
@@ -179,6 +189,7 @@ export function surgeProxyToNode(p) {
     case 'trust-tunnel':
       if (P['headers'] || P['client-random-auth-key']) return { skip: 'TrustTunnel 的 headers / client-random-auth-key 无法表示' };
       Object.assign(o, { type: 'trusttunnel', server: p.server, port: p.port, username: P['username'] || '', password: P['password'] || '' });
+      if (P['client-random-prefix']) o['client-random-prefix'] = P['client-random-prefix'];
       o.udp = false; tls();
       if (bool(P['h3'])) o.quic = true;
       break;

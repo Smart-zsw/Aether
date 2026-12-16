@@ -69,7 +69,7 @@ function bytesToBase64(bytes, urlSafe) {
     const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
     out += ALPHABET[n >> 18] + ALPHABET[(n >> 12) & 63] + ALPHABET[(n >> 6) & 63] + '=';
   }
-  return urlSafe ? out.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : out;
+  return urlSafe ? toUrlSafeBase64(out) : out;
 }
 
 /** Base64（标准或 URL 安全，补位可省略，允许夹杂空白）→ 字节数组；含非法字符时返回 null。 */
@@ -109,3 +109,13 @@ export function base64Len(s) {
   if (!s || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return -1;
   return s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0);
 }
+
+/** 十六进制字符串 → 标准 Base64（带补位符）。 */
+export function hexToBase64(hex) {
+  const bytes = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) bytes.push(parseInt(hex.slice(i, i + 2), 16));
+  return bytesToBase64(bytes, false);
+}
+
+/** Base64 → URL 安全、不带补位符的写法：+ 换成 -，/ 换成 _，去掉 =。 */
+export function toUrlSafeBase64(s) { return String(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, ''); }

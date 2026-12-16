@@ -13,7 +13,7 @@ import { titlesText, topFeature } from './features.js';
 import { gate, renderEach } from './gates.js';
 import {
   PROXY_DROP_FOR_IOS, exportNodes, groupPolicies, headerComment, hostSection, isLocalRuleset, isRulesetRule, isSubnetGroup, nodeSummary,
-  passthroughSections, shortRule,
+  passthroughSections, shortRule, wireguardSections,
 } from './common.js';
 
 const ID = 'surge';
@@ -39,7 +39,8 @@ const GROUP_DROP_FOR_EXPORT = new Set(['policy-path', 'update-interval', 'policy
 export function buildSurge(model, opts = {}) {
   const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, override) => {
     if (IOS_UNSUPPORTED_TYPES.has(p.type)) return { skip: REASON.iosUnsupported(p.type) };
-    return { out: proxyLines(p, override) };
+    const r = proxyLines(p, override);
+    return { out: r, approx: r.approx };
   }, true);
   const okPolicy = n => !!builtinName(n) || exported.has(n) || needGroups.has(n);
   const nodeLines = [], used = new Set(), sum = nodeSummary(model, ID);
@@ -78,13 +79,10 @@ export function buildSurge(model, opts = {}) {
   out.push('', '[Proxy]', ...nodeLines, '', '[Proxy Group]', ...groupLines, '', '[Rule]', ...ruleLines);
   // 导出含私钥的节点时，带上它们引用的 WireGuard 段与密钥库条目
   if (opts.exportSecrets) {
+    out.push(...wireguardSections(model, exported));
     const keys = new Set();
     for (const name of exported) {
       const p = model.proxies.get(name);
-      if (p.type === 'wireguard') {
-        const sec = getParam(p, 'section-name');
-        if (sec && model.wireguard[sec]) { out.push('', '[WireGuard ' + sec + ']'); model.wireguard[sec].forEach(kv => out.push(kv.key + ' = ' + kv.value)); }
-      }
       if (p.type === 'ssh' && getParam(p, 'private-key')) keys.add(getParam(p, 'private-key'));
     }
     const ks = model.keystore.filter(kv => keys.has(kv.key));
@@ -101,19 +99,21 @@ export function buildSurge(model, opts = {}) {
 }
 
 /**
- * 一个节点在托管配置中的行：返回 {lines, used（用到的分级特性）, since（新行开始生效的版本的写法，只有一行时为空）}。
+ * 一个节点在托管配置中的行：返回 {lines, used（用到的分级特性）, since（新行开始生效的版本的写法，只有一行时为空）, approx（近似转换的说明）}。
  * 订阅写入的节点（有保存的节点对象 override）先按「分级特性都不支持」生成旧行，用到分级特性时再按「支持用到的特性」生成新行：
  * 新行自所用特性中最高的门槛起有效、旧行在此之前有效，节点名相同，策略组不受影响；旧版本上去掉这些参数照常连接，按 since 合并写进报告。
+ * 节点对象中 Surge 无法对应、写入本机时已省略的参数（如无法识别的 TLS 指纹）写进近似转换。
  * 其余节点沿用本机写法，去掉只对本机有效的参数。
  */
 function proxyLines(p, override) {
-  const plain = { lines: [proxyToLine({ name: p.name, type: p.type, server: p.server, port: p.port, params: p.params.filter(([k]) => !PROXY_DROP_FOR_IOS.has(k)), positional: [] })], used: [] };
+  const plain = { lines: [proxyToLine({ name: p.name, type: p.type, server: p.server, port: p.port, params: p.params.filter(([k]) => !PROXY_DROP_FOR_IOS.has(k)), positional: [] })], used: [], approx: [] };
   if (!override) return plain;
   const node = Object.assign({}, override, { name: p.name });
   const old = nodeToSurge(node);
-  if (!old.out || !old.ignored.length) return plain;
+  if (!old.out) return plain;
+  if (!old.ignored.length) return Object.assign(plain, { approx: old.approx });
   const top = topFeature(ID, old.ignored), neu = nodeToSurge(node, { features: new Set(old.ignored) });
-  return { lines: [gate(top.at, '', neu.out), gate('', top.at, old.out)], used: old.ignored, since: top.since };
+  return { lines: [gate(top.at, '', neu.out), gate('', top.at, old.out)], used: old.ignored, since: top.since, approx: old.approx };
 }
 
 /**
