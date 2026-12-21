@@ -25,6 +25,7 @@ const fail = msg => { throw new InputError(msg); };
 function syncResult(r, okText, data) {
   if (r.error) return { ok: false, message: '节点写入配置失败：' + r.error, data };
   if (r.failed && r.failed.length) return { ok: false, message: '以下订阅下载失败，已保留上次的节点：' + r.failed.join('、'), data };
+  if (r.hostError) return { ok: false, message: '节点专用解析写入配置失败：' + r.hostError, data };
   return { ok: true, message: okText, data };
 }
 
@@ -177,6 +178,14 @@ const ACTIONS = {
     saveSubs(subs);
     if (s.enabled && !subData(s.id).nodes) await fetchSub(s);
     const text = s.enabled ? '已启用「' + s.name + '」' : '已停用「' + s.name + '」';
+    return Object.assign(syncResult(await syncProxy(), text), { log: ['订阅', text] });
+  },
+  async 'sub-hosts'(args, f) {
+    const subs = loadSubs();
+    const s = subs.find(x => x.id === f.id) || fail('订阅不存在');
+    s.useHosts = f.enabled !== false;
+    saveSubs(subs);
+    const text = (s.useHosts ? '已开启' : '已关闭') + '「' + s.name + '」的专用解析';
     return Object.assign(syncResult(await syncProxy(), text), { log: ['订阅', text] });
   },
   async 'sub-update'(args, f) {

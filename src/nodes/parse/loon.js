@@ -2,7 +2,7 @@
  * Loon 节点写法：「名称 = 类型, 服务器, 端口, 位置参数…, 键=值…」。
  * 类型名与 Surge 部分重叠（vmess、trojan、http、socks5），以位置参数是否为“键=值”区分。
  */
-import { splitTop, unq } from '../../util/text.js';
+import { namedParams, splitTop, unq } from '../../util/text.js';
 import { toBool } from '../model.js';
 
 const LOON_ONLY = new Set(['shadowsocks', 'shadowsocksr']);
@@ -20,12 +20,6 @@ export function isLoonLine(line) {
   if (parts.slice(3).some(x => { const i = x.indexOf('='); return i > 0 && LOON_KEYS.has(x.slice(0, i).trim().toLowerCase()); })) return true;
   if (type === 'vless' && parts[0] === 'VLESS') return true;
   return POSITIONAL_SECRET.has(type) && parts.length > 3 && !/^[\w-]+\s*=/.test(parts[3]);
-}
-
-function kvs(parts) {
-  const o = {};
-  for (const x of parts) { const e = x.indexOf('='); if (e > 0) o[x.slice(0, e).trim().toLowerCase()] = unq(x.slice(e + 1)); }
-  return o;
 }
 
 function tls(n, o, sniKey = 'sni') {
@@ -50,7 +44,7 @@ export function parseLoonLine(line) {
   const type = String(parts[0]).toLowerCase();
   const server = unq(parts[1]), port = Number(parts[2]);
   const pos = parts.slice(3).filter(x => !/^[\w-]+\s*=/.test(x)).map(unq);
-  const o = kvs(parts.slice(3));
+  const o = namedParams(parts.slice(3));
   const base = { name, server, port };
   if (toBool(o['fast-open'])) base.tfo = true;
   if (o.udp !== undefined) base.udp = toBool(o.udp);

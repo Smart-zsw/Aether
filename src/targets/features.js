@@ -2,9 +2,10 @@
  * 客户端能力表：每个客户端（注册表中非附属项的 id）一项，登记识别版本的方式与需要较新版本才支持的特性（分级特性）。
  * 生成器按特性的版本门槛给相关的行标上版本区间（见 gates.js）：版本够的客户端用上新特性，版本不够的自动忽略，
  * 客户端升级后下次更新配置即生效。Quantumult X 的主配置由用户下载、不会自动更新，Quantumult X 升级后需重新下载主配置。
- * 一项分级特性要在这张表中登记，并由节点的生成处报告节点用到的特性 key：Clash 与 Quantumult X 为生成结果中的 needs
- * （nodeToClash、nodeToQuantumultX），Surge 为 nodeToSurge 中的 feature。省略后无法连接的参数（Surge 的 trusttunnel-client-random-prefix）
- * 只在表中登记门槛，由 nodeToSurge 按目标版本写入或跳过节点，不报告。表中没有的 id 按没有分级特性、识别不出版本处理，即使用最新写法。
+ * 一项分级特性要在这张表中登记，并由生成处报告用到的特性 key：Clash 与 Quantumult X 为生成结果中的 needs
+ * （nodeToClash、nodeToQuantumultX），Surge 为 nodeToSurge 中的 feature，以及 [Host] 中别名带 server: 的条目（host-alias-server，见 common.js 的 hostSection；
+ * 写入本机 [Host] 时也按它判断本机版本，见 subscriptions/index.js 的 syncHosts）。只在表中登记门槛、不报告的是省略后无法连接的参数
+ * （Surge 的 trusttunnel-client-random-prefix，由 nodeToSurge 按目标版本写入或跳过节点）。表中没有的 id 按没有分级特性、识别不出版本处理，即使用最新写法。
  *
  * 每项的字段：
  *   detect(ua)：从 User-Agent 识别 {version}，不是这个客户端时为 null，未设置时总是 null。版本号只认两段或三段点分数字；
@@ -54,6 +55,8 @@ const FEATURES = {
       { key: 'reality-mldsa65', title: 'REALITY ML-DSA-65 验证', min: SURGE_6013 },
       // Surge iOS 不支持 TrustTunnel
       { key: 'trusttunnel-client-random-prefix', title: 'TrustTunnel client-random-prefix', min: { mac: SURGE_6013.mac } },
+      // 手册 dns/local-dns-mapping.md：为别名指定 DNS 服务器
+      { key: 'host-alias-server', title: '[Host] 为别名指定 DNS 服务器', min: { mac: '6.10.0', ios: '5.23.0' } },
     ],
     unknown: OLDEST,
     param: false,
@@ -203,12 +206,13 @@ export function versionText(id, v) {
   return e.label ? e.label(v) : String(v);
 }
 
-/** 特性 key 从哪个版本起支持，如「iOS 6.1 / Mac 6.13」「内核 1.19.9」「1.9.0」；查不到时为空（见 titleOf）。 */
-export function sinceText(id, key) {
+/** 特性起始版本，如「iOS 6.1 / Mac 6.13」「内核 1.19.9」；指定平台时只返回该平台的版本号。 */
+export function sinceText(id, key, platform) {
   const f = find(id, key);
   if (!f) return '';
   const min = f.min;
-  return typeof min === 'string' ? versionText(id, min) : platformText(min);
+  if (typeof min === 'string') return versionText(id, min);
+  return platform ? short(min[platform] || '') : platformText(min);
 }
 
 /** 识别出的版本的显示文字，如「Quantumult X 1.9.0」「mihomo 1.19.9」；没有版本时为空。title 为客户端名称。 */

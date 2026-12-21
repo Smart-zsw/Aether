@@ -9,6 +9,7 @@
 import { getGP } from '../surge/model.js';
 import { kvGet } from '../surge/parse.js';
 import { bool, compareVersion, splitTop, unq } from '../util/text.js';
+import { hostPort } from '../util/uri.js';
 import { encodeBase64 } from '../util/base64.js';
 import { compileRegex } from '../nodes/ops/regex.js';
 import { nodeToQuantumultX } from '../nodes/produce/quantumult-x.js';
@@ -229,29 +230,32 @@ function dnsLines(model) {
   return out.concat(hostDnsLines(model));
 }
 
-/** [Host] 条目：DNS 映射写成 server / doh-server / doq-server，地址映射写成 address，域名映射写成 alias。 */
+/**
+ * [Host] 条目（sample.conf 的 [dns]）：DNS 映射写成 server / doh-server / doq-server，地址映射写成 address，域名映射写成 alias。
+ * 别名不能指定 DNS 服务器，别名后的 server: 转为给别名目标指定（/别名目标/），写进报告。
+ */
 function hostDnsLines(model) {
   const rep = model.report, out = [];
+  const dnsFor = (key, servers) => {
+    for (const s of servers) {
+      if (/^https:\/\//i.test(s)) out.push('doh-server = /' + key + '/' + s);
+      else if (/^quic:\/\//i.test(s)) out.push('doq-server = /' + key + '/' + s);
+      else if (/^(system|[\d.]+(:\d+)?|\[[0-9a-f:]+\](:\d+)?)$/i.test(s)) out.push('server = /' + key + '/' + s);
+      else rep.other.push({ item: '[Host] ' + key, target: ID, reason: '不支持这种 DNS 服务器写法' });
+    }
+  };
   for (const kv of hostEntries(model, ID, false)) {
-    const key = kv.key;
-    const v = kv.value.trim();
-    const m = /^server\s*:\s*(.+)$/i.exec(v);
-    if (m) {
-      for (const s of splitTop(m[1]).map(unq).filter(Boolean)) {
-        if (/^https:\/\//i.test(s)) out.push('doh-server = /' + key + '/' + s);
-        else if (/^quic:\/\//i.test(s)) out.push('doq-server = /' + key + '/' + s);
-        else if (/^(system|[\d.]+(:\d+)?|\[[0-9a-f:]+\](:\d+)?)$/i.test(s)) out.push('server = /' + key + '/' + s);
-        else rep.other.push({ item: '[Host] ' + key, target: ID, reason: '不支持这种 DNS 服务器写法' });
+    const key = kv.key, v = kv.parsed, item = '[Host] ' + key;
+    if (v.ip) {
+      for (const x of v.ip) {
+        if (/^127\./.test(x)) rep.other.push({ item, target: ID, reason: '不允许映射到 127.0.0.1，请改用 reject 规则' });
+        else out.push('address = /' + key + '/' + hostPort(x));
       }
-      continue;
-    }
-    for (const x of splitTop(v).map(unq).filter(Boolean)) {
-      if (/^127\./.test(x)) { rep.other.push({ item: '[Host] ' + key, target: ID, reason: '不允许映射到 127.0.0.1，请改用 reject 规则' }); continue; }
-      if (/^[\d.]+$/.test(x)) out.push('address = /' + key + '/' + x);
-      else if (/^[0-9a-f:]+$/i.test(x)) out.push('address = /' + key + '/[' + x + ']');
-      else if (/^[A-Za-z0-9.-]+$/.test(x)) out.push('alias = /' + key + '/' + x);
-      else rep.other.push({ item: '[Host] ' + key, target: ID, reason: '不支持这种映射写法' });
-    }
+    } else if (v.alias) {
+      out.push('alias = /' + key + '/' + v.alias);
+      if (v.servers) { rep.approx.push({ item, target: ID, reason: '别名不能指定 DNS 服务器，转为给别名目标指定' }); dnsFor(v.alias, v.servers); }
+    } else if (v.servers) dnsFor(key, v.servers);
+    else rep.other.push({ item, target: ID, reason: '不支持这种映射写法' });
   }
   return out;
 }

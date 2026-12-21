@@ -136,6 +136,15 @@ export function SubscriptionDetail({ id }) {
                 {s.uaPreset === AUTO_UA ? '自动' + (s.uaUsed ? '，最近一次以 ' + presetName(s.uaUsed) + ' 身份成功下载' : '') : presetName(s.uaPreset)}
                 <div class="row-desc mono">{s.uaString}</div>
               </Row>
+              {s.hosts.count > 0 && (
+                <Row label="专用解析" end={<Switch ariaLabel="写入专用解析" checked={s.hosts.on} onChange={v => act('sub-hosts', { id: s.id, enabled: v })} />}>
+                  订阅附带 {s.hosts.count} 条，{s.hosts.on ? '写入 Surge 的 [Host] ' + s.hosts.written.length + ' 条' : '已关闭'}
+                  <div class="row-desc">只为已写入 Surge 的节点域名添加解析，不更改全局 DNS。关闭后，部分线路可能无法连接。</div>
+                  {s.hosts.error && <div class="row-desc tone-bad">写入失败：{s.hosts.error}</div>}
+                  {s.hosts.on && s.hosts.written.map(x => <div key={x.host} class="row-desc"><span class="mono">{x.host} = {x.value}</span>（{x.kind}）</div>)}
+                  {s.hosts.on && s.hosts.skipped.map(x => <div key={x.host} class="row-desc tone-warn"><span class="mono">{x.host}</span> 未写入：{x.reason}</div>)}
+                </Row>
+              )}
               <Row label="机场标识" end={<a class="small" href={href('processing')}>格式在全局规则中设置</a>}>{s.tagText ? <b>{s.tagText}</b> : <span class="muted">不加</span>}</Row>
             </div>
           </Section>

@@ -31,6 +31,12 @@ const nebulaLinks = ['HK 01', 'HK 02', 'JP 01', 'SG 01', 'US 01', 'US 02 x0.5']
   .map((n, i) => 'trojan://pw@' + 'neb' + i + '.example.net:443?sni=neb' + i + '.example.net#' + encodeURIComponent('Nebula ' + n))
   .concat(['ssr://' + Buffer.from('ssr.example.net:443:origin:aes-256-cfb:plain:' + Buffer.from('p').toString('base64') + '/?remarks=' + Buffer.from('Nebula Legacy SSR').toString('base64')).toString('base64')]);
 const nebula = Buffer.from(nebulaLinks.join('\n')).toString('base64');
+// Surge 写法的订阅：流量与到期在 [Panel] 中，节点专用解析在 [Host] 中（node1 与示例配置中用户自己的 [Host] 条目同键，会被跳过）
+const orbit = ['[General]', 'encrypted-dns-server = https://dns1.doh.example.org/dns-query/u1, https://dns2.doh.example.org/dns-query/u1', '[Panel]',
+  'Info = title=Orbit 订阅信息, content=上传流量：3GB\\n下载流量：27GB\\n剩余流量：170GB\\n套餐流量：200GB\\n到期时间：2027-03-01 12:00:00, style=info', '[Proxy]']
+  .concat(['立陶宛 01', '希腊 01', '保加利亚 01'].map((n, i) => n + ' = trojan, node' + (i + 1) + '.node.example.net, 443, password=pw'))
+  .concat('[Host]', [1, 2, 3].map(i => 'node' + i + '.node.example.net = u1.n' + i + '.dns.example.org'))
+  .join('\n');
 
 // 与常见配置一样，让主策略组包含所有代理（include-all-proxies），订阅节点才会出现在导出的配置中
 const conf = fs.readFileSync(path.join(root, 'tests/fixtures/sample.conf'), 'utf8')
@@ -53,6 +59,7 @@ const env = createSurgeMock({
   resources: {
     'https://aurora.example.com/sub': { headers: { 'Subscription-Userinfo': userinfo(812, 1000, 21) }, body: aurora },
     'https://nebula.example.net/api/sub': { headers: { 'Subscription-Userinfo': userinfo(64, 200, 5) }, body: nebula },
+    'https://orbit.example.org/surge': orbit,
     'https://lumen.example.org/link': 'proxies:\n' + trojan('Lumen 东京', 'l1.example.org') + '\n' + trojan('Lumen 洛杉矶', 'l2.example.org'),
   },
   // 模拟「包含所有代理策略」：订阅写入的节点出现在 Proxies 组中
@@ -76,7 +83,8 @@ async function seed() {
   for (const [name, url, extra] of [
     ['Aurora', 'https://aurora.example.com/sub', {}],
     ['Nebula', 'https://nebula.example.net/api/sub', { autoUpdate: false, uaPreset: 'v2rayn' }],
-    ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM' }],
+    ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM', manualTotal: '100' }],
+    ['Orbit', 'https://orbit.example.org/surge', {}],
   ]) await action(Object.assign({ do: 'sub-add', name, url }, extra));
   const subs = JSON.parse(env.store['aether.subs']);
   await action({ do: 'op-add', scope: 's.' + subs[0].id, type: 'rename.delete', form: { patterns: ' IEPL 专线' } });

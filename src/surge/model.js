@@ -1,4 +1,4 @@
-import { builtinName, getParam, parseGroupLine, parseKV, parseProxyLine, parseRule, setParam, splitSections } from './parse.js';
+import { builtinName, getParam, parseGroupLine, parseHostValue, parseKV, parseProxyLine, parseRule, setParam, splitSections } from './parse.js';
 import { bool, isComment, lines, splitTop, unq } from '../util/text.js';
 import { compileRegex } from '../nodes/ops/regex.js';
 
@@ -57,6 +57,7 @@ export function buildModel(input) {
   }
   const keystore = parseKV(S['Keystore'] || '');
   const host = parseKV(S['Host'] || '');
+  for (const kv of host) kv.parsed = parseHostValue(kv.value);
   const wireguard = {};
   const inlineRulesets = {};
   for (const name of Object.keys(S)) {

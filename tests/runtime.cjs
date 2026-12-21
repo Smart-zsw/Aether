@@ -404,8 +404,11 @@
 
   let chain = Promise.resolve();
   steps.forEach((f, i) => { chain = chain.then(f).catch(e => { fail++; log('✗ 第 ' + (i + 1) + ' 步异常：' + ((e && e.stack) || e)); }); });
+  // jsc 的异步测试必须显式报告完成，否则进程以非零状态退出。
+  if (!isNode) asyncTestStart(1);
   chain.then(() => {
     log((fail ? '❌ ' : '✅ ') + pass + ' 项通过，' + fail + ' 项失败');
     if (isNode && fail) process.exitCode = 1;
+    if (!isNode && !fail) asyncTestPassed();
   });
 })();

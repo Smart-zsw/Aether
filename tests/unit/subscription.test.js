@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSubscription } from '../../src/nodes/parse/index.js';
 import { encodeBase64 } from '../../src/util/base64.js';
+import { infoFromNames, trafficOf } from '../../src/subscriptions/traffic.js';
+
+const G = 1024 ** 3;
 
 const UUID = '11111111-2222-3333-4444-555555555555';
 const names = r => r.nodes.map(n => n.type + ':' + n.name);
@@ -115,9 +118,7 @@ test('AnyTLS：Surge 的键值写法与 Loon 的位置写法', () => {
   assert.deepEqual([loon.type, loon.password, loon.sni, loon.udp], ['anytls', 'pw', 'b.example.com', true]);
 });
 
-test('流量与到期：响应头、信息条目名称与手动设置', async () => {
-  const { trafficOf, infoFromNames } = await import('../../src/subscriptions/traffic.js');
-  const G = 1024 ** 3;
+test('流量与到期：响应头、信息条目名称与手动设置', () => {
   assert.deepEqual(infoFromNames(['剩余流量：99.49% 298.48GB', '距离下次重置剩余：28 天']), { remaining: Math.round(298.48 * G), resetDays: 28 });
   assert.equal(infoFromNames(['Traffic: 100 GB | 1000 GB']).total, 1000 * G);
   let t = trafficOf(null, ['剩余流量：188 GB', '套餐到期：长期有效'], null);
@@ -128,4 +129,36 @@ test('流量与到期：响应头、信息条目名称与手动设置', async ()
   assert.deepEqual([t.longTerm, t.guessed], [true, true]);
   t = trafficOf(null, ['剩余流量：100 GB'], { total: 200 * G, expire: 1800000000 });
   assert.deepEqual([t.total, t.used, t.expire], [200 * G, 100 * G, 1800000000]);
+});
+
+test('Surge 写法订阅的 [Panel]：读出流量与到期；手动总量与面板的剩余量算出已用量', () => {
+  const profile = content => parseSubscription('[Proxy]\nHK = trojan, a.example.com, 443, password=p\n[Panel]\nInfo = title=示例订阅信息, content=' + content + ', style=info');
+  const p = profile('上传流量：1GB\\n下载流量：9GB\\n剩余流量：190GB\\n套餐流量：200GB\\n到期时间：2027-01-21 13:57:52');
+  let t = trafficOf(null, p.nodes.map(n => n.name).concat(p.infoLines), null);
+  assert.deepEqual([t.used, t.total, t.remaining, t.expire], [10 * G, 200 * G, 190 * G, new Date(2027, 0, 21, 13, 57).getTime() / 1000]);
+  t = trafficOf(null, profile('剩余流量：190GB').infoLines, { total: 300 * G });
+  assert.deepEqual([t.total, t.used], [300 * G, 110 * G]);
+});
+
+test('信息文字：同一行的多项都读出', () => {
+  assert.deepEqual(infoFromNames(['上传流量：1GB 下载流量：9GB 剩余流量：190GB']), { used: 10 * G, remaining: 190 * G });
+  assert.deepEqual(infoFromNames(['Upload: 1 GB, Download: 9 GB, Total: 200 GB']), { used: 10 * G, total: 200 * G });
+  assert.deepEqual(infoFromNames(['Download 9GB | Expire: 2027-01-01']), { used: 9 * G, expire: new Date(2027, 0, 1, 23, 59).getTime() / 1000 });
+});
+
+test('剩余量与总量成对出现时不误算为已用，响应头区分缺失与零值', () => {
+  const names = ['剩余流量：10 GB / 100 GB，距离重置 3 天'];
+  const fields = header => {
+    const { used, total, remaining, resetDays } = trafficOf(header, names);
+    return [used, total, remaining, resetDays];
+  };
+  assert.deepEqual(fields(null), [90 * G, 100 * G, 10 * G, 3]);
+  assert.deepEqual(fields('total=' + 200 * G), [190 * G, 200 * G, 10 * G, 3]);
+  assert.deepEqual(fields('upload=0; download=0'), [0, 100 * G, 100 * G, 3]);
+  assert.equal(trafficOf('total=' + G, []).used, null);
+});
+
+test('[Panel]：只读订阅信息类面板', () => {
+  const p = parseSubscription('[Proxy]\nHK = trojan, a.example.com, 443, password=p\n[Panel]\nNet = title=网速, content=Downloads: 3MB/s\nSubInfo = title=Example, content=剩余流量：190GB');
+  assert.deepEqual(p.infoLines, ['剩余流量：190GB']);
 });

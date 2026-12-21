@@ -41,6 +41,41 @@ export function parseKV(text) {
 }
 export function kvGet(kvs, key) { for (let i = kvs.length - 1; i >= 0; i--) if (kvs[i].key === key) return kvs[i].value; return undefined; }
 
+/** [General] 的 DNS 列表：plain 为普通 DNS，encrypted 为加密 DNS，preferred 优先加密、未配置时用普通 DNS。 */
+export function dnsList(general, kind) {
+  let value;
+  if (kind !== 'plain') value = kvGet(general, 'encrypted-dns-server') || kvGet(general, 'doh-server');
+  if (!value && kind !== 'encrypted') value = kvGet(general, 'dns-server');
+  return splitTop(value || '').map(unq).filter(Boolean);
+}
+
+/**
+ * [Host] 条目的值 → {alias, ip, servers, script}，只含出现的项（手册：dns/local-dns-mapping.md）：
+ * 「1.2.3.4, 5.6.7.8」为固定地址；「bar.com」为别名；「server:A, B」指定 DNS 服务器（多个以逗号分隔），
+ * 也可以跟在别名后（「bar.com, server:A」），这时用这些服务器解析别名目标；「script:」为脚本解析。都不是时为空对象。
+ */
+export function parseHostValue(value) {
+  const toks = splitTop(String(value)).map(unq).filter(Boolean);
+  const at = toks.findIndex(t => /^server\s*:/i.test(t));
+  const head = at < 0 ? toks : toks.slice(0, at);
+  const out = {};
+  if (at >= 0) out.servers = [toks[at].replace(/^server\s*:\s*/i, '')].concat(toks.slice(at + 1)).filter(Boolean);
+  if (head.length && /^script\s*:/i.test(head[0])) out.script = true;
+  else if (head.length && head.every(isIpText)) out.ip = head;
+  else if (head.length === 1 && /^[A-Za-z0-9_.-]+$/.test(head[0])) out.alias = head[0];
+  return out;
+}
+
+/** 写回 [Host] 条目的值：parseHostValue 的逆过程（不含脚本解析）。 */
+export function hostValueText(v) {
+  const servers = v.servers && v.servers.length ? 'server:' + v.servers.join(', ') : '';
+  const head = v.ip ? v.ip.join(', ') : v.alias || '';
+  return head && servers ? head + ', ' + servers : head || servers;
+}
+
+/** IPv4 或 IPv6 地址的写法（不校验各段取值）。 */
+export const isIpText = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(s) || (/^[0-9a-f:]+$/i.test(s) && s.includes(':'));
+
 const NO_ADDRESS_TYPES = { direct: 1, reject: 1, 'reject-drop': 1, 'reject-no-drop': 1, 'reject-tinygif': 1, wireguard: 1, tailscale: 1, external: 1 };
 const POSITIONAL_AUTH_TYPES = { http: 1, https: 1, socks5: 1, 'socks5-tls': 1, ssh: 1 };
 

@@ -28,7 +28,8 @@
     G.$environment = opts.environment || { 'surge-build': '9999', 'surge-version': '6.12.0', system: 'macOS' };
     G.$httpAPI = (method, path, body, cb) => {
       if (path === '/v1/profiles/sections') return cb({ sections: names().map(n => ({ section: n, lines: String(env.sections[n]).split('\n').length, revision: env.revision, editable: true, exists: true })) });
-      if (path === '/v1/profiles/section' && method === 'GET') return cb({ content: env.sections[body.name], revision: env.revision });
+      // 与 Surge 一致：配置中没有的段返回空内容，exists 为 false
+      if (path === '/v1/profiles/section' && method === 'GET') return cb({ content: hasOwn(env.sections, body.name) ? env.sections[body.name] : '', exists: hasOwn(env.sections, body.name), revision: env.revision });
       if (path === '/v1/profiles/section' && method === 'POST') {
         if (body.revision != null && body.revision !== env.revision) return cb({ error: 'revision mismatch' });
         const changed = env.sections[body.name] !== body.content;

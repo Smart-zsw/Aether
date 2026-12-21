@@ -102,7 +102,7 @@ const OPERATORS = {
     const res = [].concat(a.patterns || []).filter(Boolean).map(p => compileRegex(p, 'gi'));
     return nodes.map(n => ({ ...n, name: res.reduce((s, r) => s.replace(r, ''), n.name).replace(/\s+/g, ' ').trim() }));
   },
-  /** 旗帜：{mode: 'add' | 'remove'}。add 会先移除已有旗帜，再按识别出的地区添加（见 regions.js 的 REGIONS）。 */
+  /** 旗帜：{mode: 'add' | 'remove'}。add 会先移除已有旗帜，再按识别出的地区添加（见 regions.js）。 */
   'rename.flag': (nodes, a) => nodes.map(n => {
     const bare = removeFlags(n.name);
     if (a.mode === 'remove') return { ...n, name: bare };

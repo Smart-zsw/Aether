@@ -60,8 +60,10 @@ function PairsInput({ value, onChange }) {
 const CHIP_FIELDS = new Set(['patterns', 'keywords']);
 const PAIR_FIELDS = new Set(['rules']);
 
-function Control({ fd, value, onChange }) {
-  const id = 'rf-' + fd.key;
+/** choices：接口提供的选项（字段的 options 为选项名时取用，见 rule-defs.js）。 */
+function Control({ fd: field, value, onChange, choices }) {
+  const id = 'rf-' + field.key;
+  const fd = typeof field.options === 'string' ? Object.assign({}, field, { options: choices[field.options] || [] }) : field;
   if (fd.kind === 'select') {
     return (
       <Field label={fd.label} id={id}>
@@ -129,8 +131,8 @@ function StepRow({ st, label, current }) {
   );
 }
 
-/** scope：'g' 或 's.<id>'；ops：该范围当前保存的规则；index：编辑的序号，新增时为 null；type：规则类型。 */
-export function RuleEditor({ scope, scopeName, ops, index, type, onClose }) {
+/** scope：'g' 或 's.<id>'；ops：该范围当前保存的规则；index：编辑的序号，新增时为 null；type：规则类型；choices：见 Control。 */
+export function RuleEditor({ scope, scopeName, ops, index, type, choices, onClose }) {
   const def = RULE_DEFS[type];
   const isNew = index == null;
   const [form, setForm] = useState(() => argsToForm(type, isNew ? {} : ops[index].args));
@@ -165,7 +167,7 @@ export function RuleEditor({ scope, scopeName, ops, index, type, onClose }) {
       {def.hint && <p class="muted" style={{ marginTop: 0 }}>{def.hint}</p>}
       {def.fields.length ? (
         <div class="form">
-          {def.fields.map(fd => <Control key={fd.key} fd={fd} value={form[fd.key]} onChange={v => setForm(f => Object.assign({}, f, { [fd.key]: v }))} />)}
+          {def.fields.map(fd => <Control key={fd.key} fd={fd} choices={choices} value={form[fd.key]} onChange={v => setForm(f => Object.assign({}, f, { [fd.key]: v }))} />)}
         </div>
       ) : <p class="muted">这条规则没有可设置的参数。</p>}
       {draft.error && <p class="field-error" role="alert" style={{ marginTop: '12px' }}>{draft.error}</p>}

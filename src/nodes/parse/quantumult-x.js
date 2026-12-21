@@ -1,7 +1,7 @@
 /**
  * Quantumult X 节点写法：「协议=服务器:端口, 键=值, …, tag=名称」。
  */
-import { splitTop, unq } from '../../util/text.js';
+import { namedParams, splitTop } from '../../util/text.js';
 import { toBool } from '../model.js';
 
 const QUANTUMULT_X_TYPES = new Set(['shadowsocks', 'vmess', 'vless', 'trojan', 'http', 'socks5', 'hysteria2', 'anytls']);
@@ -16,8 +16,7 @@ export function parseQuantumultXLine(line) {
   const first = /^\s*([a-z0-9]+)\s*=\s*(.+):(\d+)\s*$/i.exec(parts[0]);
   if (!first) throw new Error('无法解析的 Quantumult X 节点行');
   const type = first[1].toLowerCase();
-  const o = {};
-  for (const x of parts.slice(1)) { const e = x.indexOf('='); if (e > 0) o[x.slice(0, e).trim().toLowerCase()] = unq(x.slice(e + 1)); }
+  const o = namedParams(parts.slice(1));
   const n = { name: o.tag || '', server: first[2].replace(/^\[|\]$/g, ''), port: Number(first[3]) };
   if (toBool(o['fast-open'])) n.tfo = true;
   if (o['udp-relay'] !== undefined) n.udp = toBool(o['udp-relay']);

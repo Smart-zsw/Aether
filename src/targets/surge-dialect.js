@@ -8,7 +8,8 @@
  * 默认 underlying-proxy）；udpOn（需写明 udp-relay=true 的协议）；tuicV5Only；builtins（支持的内置策略：Surge 中的名称 → 客户端写法）、
  * reserved（客户端的全部内置策略名，不能用作名称）；groupTypes、groupParams、groupCommon；hiddenAsNumber（hidden 写 1 / 0）、
  * persistentLoadBalance（persistent 的 load-balance 保留原类型）；httpTestUrl（测速地址须为 http）；rulesetOpts（规则集引用处保留的参数）、
- * hostSetKeys（[Host] 支持以规则集为键）；wireguardSections（带上 [WireGuard] 段）、passthrough（原样带上重写、脚本、[SSID Setting] 与 [MITM]）；
+ * hostSetKeys（[Host] 支持以规则集为键）；
+ * wireguardSections（带上 [WireGuard] 段）、passthrough（原样带上重写、脚本、[SSID Setting] 与 [MITM]）；
  * general(model)（[General] 的行）。
  * 规则写法见 rules.js 的 SURGE_DIALECT，规则集格式名与 id 相同。
  */

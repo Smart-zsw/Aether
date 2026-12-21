@@ -1,28 +1,31 @@
 /**
  * 订阅管理与节点流水线。
  *
- * 订阅：{id, name, url, uaPreset, ua, tag, manual, autoUpdate, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
+ * 订阅：{id, name, url, uaPreset, ua, tag, manual, autoUpdate, useHosts, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
  * tag 为机场标识（未设置时使用名称，空字符串表示不加），供全局规则「添加机场标识」使用。
  * autoUpdate 为 true（开启）、false（关闭）或 null（跟随设置中的全局默认 autoUpdateDefault），最终结果见 isAutoUpdate。
- * 每个订阅最近一次成功下载并解析出的节点（处理前）保存在 K.subData + id，处理规则修改后无需重新下载即可重算。
+ * useHosts 为 false 时不写入订阅附带的节点专用解析（见 usesHosts）。
+ * 每个订阅最近一次成功下载并解析出的节点（处理前）保存在 K.subData + id，处理规则修改后无需重新下载即可重算；
+ * 同处保存的还有 infoLines（[Panel] 中订阅信息类面板的文字）与 hosts（节点专用解析），见 nodes/parse/extras.js。
  *
  * 流水线：
  *   1. 单个订阅的处理规则，作用于机场原始名称；
  *   2. 各订阅的节点附上来源（订阅与机场标识）后合并；
  *   3. 全局处理规则，默认依次为「筛选信息条目」「添加机场标识」「重名处理」，均可修改、停用、调整顺序或删除；
  *   4. 兜底去重，保证名称唯一；
- *   5. 生成 Surge 写法，写入当前配置的 [Proxy]（只替换 Aether 写入的行；与已有节点重名时追加序号）。
+ *   5. 生成 Surge 写法，写入当前配置的 [Proxy]（只替换 Aether 写入的行；与已有节点重名时追加序号），
+ *      写进 [Proxy] 的节点所用的专用解析写入 [Host]（同样只替换 Aether 写入的条目，与已有条目同键时跳过）。
  * 写入 [Proxy] 的节点对象同时保存在 K.managed，导出其他客户端时直接使用，避免经 Surge 写法转换造成的信息损失。
  */
-import { K, api, httpGet, logEvent, now, pool, sread, subSummaryKey, swrite, swriteIfChanged, surgeInfo } from '../runtime/env.js';
+import { K, api, hdr, httpGet, logEvent, now, pool, sread, subSummaryKey, swrite, swriteIfChanged, surgeInfo } from '../runtime/env.js';
 import { detectRegion } from '../nodes/ops/regions.js';
 import { infoFromNames } from './traffic.js';
 import { loadSettings, readSettings, saveSettings } from '../runtime/settings.js';
 import { parseSubscription } from '../nodes/parse/index.js';
 import { applyOperators, dedupe, infoIndexes, SOURCE, DEFAULT_SOURCE_TEMPLATE, DEFAULT_INFO_ARGS } from '../nodes/ops/index.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
-import { featuresFor } from '../targets/features.js';
-import { parseProxyLine } from '../surge/parse.js';
+import { featuresFor, sinceText } from '../targets/features.js';
+import { hostValueText, parseProxyLine } from '../surge/parse.js';
 import { isComment, lines } from '../util/text.js';
 
 import { presetName, uaCandidates } from './ua.js';
@@ -62,14 +65,14 @@ export function mixOf(nodes, facts) {
 export const infoKeyOf = infoArgs => JSON.stringify(infoArgs || null);
 
 /**
- * 订阅摘要：{at, tryAt, error, count, downloaded, format, userinfo, nameInfo, mix, infoKey}。
+ * 订阅摘要：{at, tryAt, error, count, downloaded, format, userinfo, nameInfo, mix, infoKey}，nameInfo 为从信息条目名称与 infoLines 中读到的流量与到期。
  * 在订阅数据写入时生成，列表、总览与定时任务只读它，不必解析完整的节点数据。
  */
 function buildSummary(d, infoArgs) {
   const nodes = d.nodes || [];
   return {
     at: d.at || 0, tryAt: d.tryAt || 0, error: d.error || '', count: nodes.length, downloaded: !!d.nodes, format: d.format || '',
-    userinfo: d.userinfo || null, nameInfo: infoFromNames(nodes.map(n => n.name)),
+    userinfo: d.userinfo || null, nameInfo: infoFromNames(nodes.map(n => n.name).concat(d.infoLines || [])),
     mix: mixOf(nodes, nodeFacts(nodes, infoArgs)), infoKey: infoKeyOf(infoArgs),
   };
 }
@@ -106,14 +109,6 @@ function loadManaged() { return sread(K.managed) || []; }
 /** 节点索引的一行：名称、协议与来源订阅。 */
 const indexRow = m => ({ name: m.name, type: m.node.type, sub: m.sub || '' });
 
-/**
- * 认作 Aether 写入的节点名称：节点索引（K.managedIndex）里的名称，加上「待写名单」（K.managedNames）。
- * 索引与完整记录分开保存、体积小；待写名单在写入 [Proxy] 之前记下本次要写的名称，写入成功、索引更新后清空。
- * 因此即使写入接口超时、或完整记录过大没能保存，下次同步仍能认出这些行，不会把它们当成用户自己的节点保留下来。
- */
-function managedNameSet(index) {
-  return new Set(index.map(m => m.name).concat(sread(K.managedNames) || []));
-}
 /** 机场标识：未设置时使用订阅名称，空字符串表示不加。 */
 export function tagOf(sub) { return sub.tag == null ? sub.name : String(sub.tag); }
 
@@ -208,9 +203,10 @@ export async function fetchSub(sub) {
   if (!latest || latest.url !== sub.url) return Object.assign(d, { discarded: true });
   if (got) {
     const { r, p } = got;
-    Object.assign(d, { at: now(), error: null, nodes: p.nodes, format: p.format, parseErrors: p.errors.slice(0, 50), parseErrorCount: p.errors.length, uaUsed: got.id });
-    const ui = Object.keys(r.headers || {}).find(k => k.toLowerCase() === 'subscription-userinfo');
-    d.userinfo = ui ? String(r.headers[ui]) : null;
+    Object.assign(d, { at: now(), error: null, nodes: p.nodes, format: p.format, parseErrors: p.errors.slice(0, 50), parseErrorCount: p.errors.length, uaUsed: got.id,
+      infoLines: p.infoLines || [], hosts: p.hosts || [] });
+    const ui = hdr(r.headers, 'subscription-userinfo');
+    d.userinfo = ui == null ? null : String(ui);
     logEvent('info', '订阅', '「' + sub.name + '」已更新：' + p.nodes.length + ' 个节点' + (p.errors.length ? '，' + p.errors.length + ' 行无法识别' : '') +
       (failed.length ? '（以 ' + presetName(got.id) + ' 身份下载，此前 ' + failed.length + ' 种身份未成功）' : ''));
   } else {
@@ -235,16 +231,18 @@ export function subOps(sub) {
 
 /**
  * 运行流水线（不写入配置）：附上来源 → 各订阅的规则 → 全局规则（默认含「添加机场标识」）→ 兜底去重。subs 可传入草稿以预览。
- * 返回 {nodes, perSub: {id: {input, steps, output}}, merged, globalSteps, globalOrigins, lines: [{name, line, node, sub}], skipped: [{name, reason}]}；
+ * 返回 {nodes, perSub: {id: {input, steps, output}}, merged, globalSteps, globalOrigins, lines: [{name, line, node, sub}], skipped: [{name, reason}], hosts}；
  * merged 为全局规则的输入（各订阅的节点经各自规则处理、附上来源后合并），globalOrigins 为 nodes 中每个节点在 merged 里的序号。
+ * hosts 按订阅顺序保留开启专用解析的候选条目，和节点取自同一次读取。
  */
-export function runPipeline(subs = loadSubs(), settings = readSettings()) {
-  const perSub = {};
+export function runPipeline(subs = loadSubs(), settings = readSettings(), opts = surgeProduceOpts()) {
+  const perSub = {}, hosts = [];
   let merged = [];
   for (const s of subs) {
     if (s.enabled === false) continue;
     const d = subData(s.id);
     if (!d.nodes) continue;
+    if (usesHosts(s) && d.hosts?.length) hosts.push({ sub: s, entries: d.hosts });
     const r = applyOperators(withSource(d.nodes, s), subOps(s));
     // 脚本规则新建的节点没有来源，这里统一补上
     const out = withSource(r.nodes, s);
@@ -253,72 +251,140 @@ export function runPipeline(subs = loadSubs(), settings = readSettings()) {
   }
   const g = applyOperators(merged, settings.globalOps || []);
   const nodes = dedupe(g.nodes);
-  const opts = surgeProduceOpts();
   const out = [], skipped = [];
   for (const n of nodes) {
     const r = nodeToSurge(n, opts);
     if (r.out) out.push({ name: n.name, line: r.out, node: n, sub: n[SOURCE] ? n[SOURCE].id : '' }); else skipped.push({ name: n.name, reason: r.skip });
   }
-  return { nodes, perSub, merged, globalSteps: g.steps, globalOrigins: g.origins, lines: out, skipped };
+  return { nodes, perSub, merged, globalSteps: g.steps, globalOrigins: g.origins, lines: out, skipped, hosts };
 }
 
-/** 把流水线结果写入当前配置的 [Proxy] 段。内容没有变化时不写入。 */
+/**
+ * 同步一段配置。entryOf 的 id 用于识别受管行，key 用于避免与用户条目冲突。
+ * 写入前暂存新旧 id，超时后仍能认出已写入的行。即使正文没变，也要更新索引后再清空待写名单。
+ */
+async function writeManaged(config, build) {
+  const { section, entryOf, owned, indexKey, pendingKey } = config;
+  const cur = await api('GET', '/v1/profiles/section', { name: section });
+  if (!cur || typeof cur.content !== 'string') throw new Error('读取 [' + section + '] 段失败');
+  const taken = new Set(), kept = [];
+  for (const ln of lines(cur.content)) {
+    const e = isComment(ln) ? null : entryOf(ln);
+    if (e && owned.has(e.id)) continue;
+    if (e) taken.add(e.key);
+    kept.push(ln);
+  }
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  const { ids, add, index = ids } = build(taken);
+  const content = kept.concat(add).join('\n');
+  const changed = content.trim() !== cur.content.trim() && await writeSection(config, cur, content, ids);
+  if (swriteIfChanged(indexKey, index) === false) throw new Error('保存 [' + section + '] 受管条目索引失败');
+  if (swrite(pendingKey, null) === false) throw new Error('清除 [' + section + '] 待写名单失败');
+  return changed;
+}
+
+async function writeSection({ section, pendingKey, owned }, cur, content, ids) {
+  if (cur.editable === false) throw new Error('[' + section + '] 段不可编辑（来自 #!include 或托管配置）');
+  if (swrite(pendingKey, [...new Set([...owned, ...ids])]) === false) throw new Error('保存 [' + section + '] 待写名单失败');
+  const w = await api('POST', '/v1/profiles/section', { name: section, content, revision: cur.revision });
+  if (!w || w.error) throw new Error('写入 [' + section + '] 段失败：' + ((w && w.error) || '无响应'));
+  return !!w.changed;
+}
+
+function proxyEntry(ln) {
+  const p = parseProxyLine(ln);
+  return p ? { key: p.name, id: p.name } : null;
+}
+
+/** [Host] 允许重复键，按完整行识别归属，保留用户另加的同名条目。 */
+function hostEntry(ln) {
+  const i = ln.indexOf('=');
+  return i > 0 ? { key: ln.slice(0, i).trim().toLowerCase(), id: ln.trim() } : null;
+}
+
+/** 是否写入订阅附带的节点专用解析（订阅的 useHosts，未设置时为开启）。 */
+export const usesHosts = s => s.useHosts !== false;
+
+/** 先写入节点，再按写入结果同步专用解析。解析写入失败只返回 hostError，不撤销节点。 */
 export async function syncProxy() {
   const ss = sread(K.subState) || {};
   try {
     const subs = loadSubs();
-    const prevIndex = managedIndex();
-    if (!subs.length && !prevIndex.length && !sread(K.managedNames)) return { changed: false, count: 0 };
-    const cur = await api('GET', '/v1/profiles/section', { name: 'Proxy' });
-    if (!cur || typeof cur.content !== 'string') throw new Error('读取 [Proxy] 段失败');
-    const managedNames = managedNameSet(prevIndex);
-    const taken = new Set();
-    const kept = [];
-    for (const ln of lines(cur.content)) {
-      const p = isComment(ln) || /^\s*#!/.test(ln) ? null : parseProxyLine(ln);
-      if (p && managedNames.has(p.name)) continue;
-      if (p) taken.add(p.name);
-      kept.push(ln);
-    }
-    while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
-    const result = runPipeline(subs);
-    const managed = [];
-    const add = [];
+    const owned = new Set(managedIndex().map(m => m.name).concat(sread(K.managedNames) || []));
+    if (!subs.length && !owned.size && !hostIndex().length && !sread(K.hostNames)) return { changed: false, count: 0 };
     const opts = surgeProduceOpts();
-    for (const item of result.lines) {
-      let { node, line } = item;
-      if (taken.has(node.name)) {
-        let i = 2, name;
-        do { name = node.name + ' ' + i++; } while (taken.has(name));
-        node = { ...node, name };
-        line = nodeToSurge(node, opts).out;
+    const result = runPipeline(subs, readSettings(), opts);
+    const managed = [];
+    const changed = await writeManaged({
+      section: 'Proxy', entryOf: proxyEntry, owned, indexKey: K.managedIndex, pendingKey: K.managedNames,
+    }, taken => {
+      const add = [];
+      for (const item of result.lines) {
+        let { node, line } = item;
+        if (taken.has(node.name)) {
+          let i = 2, name;
+          do { name = node.name + ' ' + i++; } while (taken.has(name));
+          node = { ...node, name };
+          line = nodeToSurge(node, opts).out;
+        }
+        taken.add(node.name);
+        managed.push({ name: node.name, node, sub: item.sub });
+        add.push(line);
       }
-      taken.add(node.name);
-      managed.push({ name: node.name, node, sub: item.sub });
-      add.push(line);
-    }
-    const content = kept.concat(add).join('\n');
-    const names = managed.map(m => m.name);
-    let changed = false;
-    if (content.trim() !== String(cur.content).trim()) {
-      swrite(K.managedNames, [...new Set([...managedNames, ...names])]);
-      const w = await api('POST', '/v1/profiles/section', { name: 'Proxy', content, revision: cur.revision });
-      if (!w || w.error) throw new Error('写入 [Proxy] 段失败：' + ((w && w.error) || '无响应'));
-      changed = !!w.changed;
-    }
-    // 索引（名称、协议、来源）用于认出已写入的行与管理页搜索；完整记录供导出使用。内容没变时都不重写
-    swriteIfChanged(K.managedIndex, managed.map(indexRow));
-    swrite(K.managedNames, null);
+      return { ids: managed.map(m => m.name), add, index: managed.map(indexRow) };
+    });
     if (swriteIfChanged(K.managed, managed) === false) logEvent('warn', '订阅', '节点记录保存失败（可能超出 Surge 持久化存储的大小限制），导出给其他客户端时这些节点会按 Surge 写法转换');
     Object.assign(ss, { at: now(), error: null, count: managed.length, skipped: result.skipped.slice(0, 100) });
     if (changed) logEvent('info', '订阅', '节点已写入 Surge 配置：' + managed.length + ' 个', true);
-    return { changed, count: managed.length, skipped: result.skipped };
+    await syncHosts(result.hosts, managed, opts.features, ss);
+    return { changed, count: managed.length, skipped: result.skipped, hostError: ss.hostError };
   } catch (e) {
     ss.error = String((e && e.message) || e);
     logEvent('error', '订阅', '节点写入 Surge 配置失败：' + ss.error);
     return { error: ss.error };
   } finally {
     swrite(K.subState, ss);
+  }
+}
+
+/** 只取本订阅最终写入 [Proxy] 的服务器域名。同名时用户条目优先，其次按订阅顺序。 */
+async function syncHosts(hosts, managed, features, ss) {
+  Object.assign(ss, { hostWritten: {}, hostSkipped: {}, hostError: '' });
+  const owned = new Set(hostIndex().concat(sread(K.hostNames) || []));
+  const rows = [];
+  if (hosts.length) {
+    const servers = new Set(managed.map(m => m.sub + '\n' + String(m.node.server || '').toLowerCase()));
+    for (const { sub, entries } of hosts) {
+      for (const e of entries) if (servers.has(sub.id + '\n' + e.host)) rows.push([sub, e]);
+    }
+  }
+  if (!rows.length && !owned.size) return;
+  const written = {}, skipped = {}, add = [];
+  const note = (map, id, x) => { (map[id] = map[id] || []).push(x); };
+  try {
+    const changed = await writeManaged({
+      section: 'Host', entryOf: hostEntry, owned, indexKey: K.hostIndex, pendingKey: K.hostNames,
+    }, taken => {
+      const by = new Map();
+      for (const [sub, e] of rows) {
+        const host = e.host;
+        if (taken.has(host)) note(skipped, sub.id, { host, reason: '本机 [Host] 已有同名条目，以已有的为准' });
+        else if (by.has(host)) note(skipped, sub.id, { host, reason: '与「' + by.get(host) + '」的条目重复' });
+        else if (e.alias && e.servers && !features.has('host-alias-server')) {
+          note(skipped, sub.id, { host, reason: '本机 Surge 低于 Mac ' + sinceText('surge', 'host-alias-server', 'mac') + '，不支持为别名指定 DNS 服务器' });
+        } else {
+          by.set(host, sub.name);
+          note(written, sub.id, e);
+          add.push(host + ' = ' + hostValueText(e));
+        }
+      }
+      return { ids: add, add };
+    });
+    Object.assign(ss, { hostWritten: written, hostSkipped: skipped });
+    if (changed) logEvent('info', '订阅', '节点专用解析已写入 Surge 配置：' + add.length + ' 条', true);
+  } catch (e) {
+    ss.hostError = String((e && e.message) || e);
+    logEvent('error', '订阅', '节点专用解析写入 Surge 配置失败：' + ss.hostError);
   }
 }
 
@@ -333,6 +399,9 @@ export async function refreshSubs(pick) {
 
 /** 已写入节点的索引：[{name, type, sub}]，sub 为来源订阅的 id。 */
 export function managedIndex() { return sread(K.managedIndex) || []; }
+
+/** 已写入 [Host] 的节点专用解析（整行文本，见 hostEntry）。 */
+function hostIndex() { return sread(K.hostIndex) || []; }
 
 /** 写入 [Proxy] 的节点对象（名称 → 节点），供导出其他客户端时使用。 */
 export function managedNodes() {

@@ -1,8 +1,8 @@
 /**
  * Surge 托管配置（供其他 Surge 设备订阅，含 iPhone）。节点、策略组与规则沿用本机写法（原样输出的行也经过 lineSafe，
  * 与名称的写法一致），去掉 iOS 不支持或与本机绑定的内容，以及引用了不导出策略的部分。
- * 订阅写入的节点用到分级特性（见 features.js）时写成新旧两行，各标上版本区间，发布前渲染成 REQUIREMENT 写法（见 render），
- * 同一份配置在 Mac、iPhone、iPad 上各自生效，Surge 升级后自动用上新参数。
+ * 订阅写入的节点用到分级特性（见 features.js）时写成新旧两行，[Host] 中别名后带 server: 的条目（host-alias-server）同样写成两行，
+ * 各标上版本区间，发布前渲染成 REQUIREMENT 写法（见 render），同一份配置在 Mac、iPhone、iPad 上各自生效，Surge 升级后自动用上新写法。
  */
 import { builtinName, getParam, proxyNameForLine, proxyToLine } from '../surge/parse.js';
 import { lineSafe, lines, q, qName } from '../util/text.js';
@@ -92,7 +92,7 @@ export function buildSurge(model, opts = {}) {
     out.push('', '[Ruleset ' + name + ']');
     lines(model.inlineRulesets[name]).forEach(l => out.push(l));
   }
-  out.push(...hostSection(model, ID, true));
+  out.push(...hostSection(model, ID, true, used));
   out.push(...passthroughSections(model, ID));
   out.push('');
   return { text: out.join('\n'), nodeCount: exported.size, groupCount: groupLines.length, ruleCount: ruleLines.length, rulesetCount: usedSets.size, features: Array.from(used) };
@@ -117,7 +117,7 @@ function proxyLines(p, override) {
 }
 
 /**
- * 发布前把版本区间渲染成 Surge 的 REQUIREMENT 写法（Core Version）。托管配置中带标记的行只有下限（新行）或只有上限（旧行，见 proxyLines）：
+ * 发布前把版本区间渲染成 Surge 的 REQUIREMENT 写法（Core Version）。托管配置中带标记的行只有下限（新行）或只有上限（旧行，见 proxyLines 与 hostSection）：
  * 有下限的写在行首（#!REQUIREMENT CORE_VERSION>=…），只有上限的写在行尾（//!REQUIREMENT CORE_VERSION<…）。不满足条件的行被 Surge 当作注释；
  * 不认识 REQUIREMENT 的旧版本把行首形式整行当作注释、忽略行尾形式，因此新写法用行首形式，旧写法用行尾形式。
  */

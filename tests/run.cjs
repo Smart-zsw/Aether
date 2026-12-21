@@ -40,6 +40,15 @@
     ok(!good.skip && good.out && good.out.cipher === '2022-blake3-aes-128-gcm', 'SS-2022 多段密钥合法时保留');
   }
 
+  // 地区识别：名称来自运行环境的 Intl，Apple 与 Node 的 ICU 写法不同（如 CN 为「中国大陆」与「中国」），在 jsc 下运行才能发现
+  {
+    const region = s => { const r = A.detectRegion(s); return r ? r.code + ' ' + r.label : null; };
+    eq(['中国 01', 'China 01', '中國 01', '中国移动', '香港 01', 'Hong Kong 01', '澳門 01', 'Macau 01', '日本 01', 'TaiwanHinet', 'Lithuania 01'].map(region),
+      ['CN 中国', 'CN 中国', 'CN 中国', 'CN 中国', 'HK 香港', 'HK 香港', 'MO 澳门', 'MO 澳门', 'JP 日本', 'TW 台湾', 'LT 立陶宛'], '地区识别与显示名称');
+    eq(['英属印度洋领地', 'Chagos Archipelago', 'British Indian Ocean Territory', '獅子山', 'South Georgia & South Sandwich Islands'].map(s => A.detectRegion(s)?.code),
+      ['IO', 'IO', 'IO', 'SL', 'GS'], '不同 ICU 版本的地区名称与简称');
+  }
+
   // ── 完整生成 ──
   const conf = readText('tests/fixtures/sample.conf');
   const sections = A.splitSections(conf);
@@ -256,5 +265,8 @@
   }
 
   log((fail ? '❌ ' : '✅ ') + pass + ' 项通过，' + fail + ' 项失败');
-  if (fail && isNode) process.exit(1);
+  if (fail) {
+    if (isNode) process.exit(1);
+    throw new Error('配置转换测试未通过');
+  }
 })();

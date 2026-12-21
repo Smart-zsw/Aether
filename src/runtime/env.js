@@ -11,6 +11,7 @@ export const K = {
   managed: 'aether.managed', subState: 'aether.substate', settings: 'aether.settings',
   sessions: 'aether.sessions', loginFails: 'aether.loginfails', events: 'aether.events',
   redo: 'aether.redo', managedNames: 'aether.managed.names', managedIndex: 'aether.managed.index', meta: 'aether.current.meta',
+  hostIndex: 'aether.host.index', hostNames: 'aether.host.names',
   moduleNotice: 'aether.module.notice',
 };
 

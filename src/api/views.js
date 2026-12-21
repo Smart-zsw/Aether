@@ -8,10 +8,12 @@ import { moduleOutdated } from '../runtime/args.js';
 import { TARGETS } from '../targets/registry.js';
 import { clientText, fromParam, sinceText, titleOf as featureTitle } from '../targets/features.js';
 import { publicOrigin, subBase } from '../http/serve.js';
-import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, followsDefault, managedIndex, REFRESH_INTERVAL } from '../subscriptions/index.js';
+import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, followsDefault, managedIndex, usesHosts, REFRESH_INTERVAL } from '../subscriptions/index.js';
 import { uaOf, uaPresetOf } from '../subscriptions/ua.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
 import { applyOperators } from '../nodes/ops/index.js';
+import { allRegions } from '../nodes/ops/regions.js';
+import { hostValueText } from '../surge/parse.js';
 import { LOCK_TTL, loadMeta } from '../export/publish.js';
 import { trafficFromInfo } from '../subscriptions/traffic.js';
 import { maskUrl } from '../util/text.js';
@@ -64,6 +66,7 @@ function alerts(subs, pub, ss) {
   if (pub.stale) out.push({ level: 'bad', text: 'Aether 已更新到 ' + pub.stale + '，但新版本未通过校验，订阅暂时不可用', to: '/publish' });
   else if (pub.state === 'failing') out.push({ level: 'bad', text: '最新更改未通过校验，客户端仍在使用上一版本', to: '/publish' });
   if (ss.error) out.push({ level: 'bad', text: '节点写入 Surge 配置失败：' + ss.error, to: '/subscriptions' });
+  if (ss.hostError) out.push({ level: 'bad', text: '节点专用解析写入失败：' + ss.hostError, to: '/subscriptions' });
   for (const s of subs) {
     if (!s.enabled) continue;
     if (s.error) out.push({ level: 'bad', text: '「' + s.name + '」下载失败：' + s.error, to: '/subscriptions/' + s.id });
@@ -137,6 +140,7 @@ export function subView(id) {
   const s = loadSubs().find(x => x.id === id);
   if (!s) return null;
   const d = subData(s.id);
+  const ss = sread(K.subState) || {};
   const opts = surgeProduceOpts();
   const infoArgs = activeInfoArgs();
   // 详情页本来就要逐个列出节点：一次遍历同时得到节点表与分布统计
@@ -146,6 +150,11 @@ export function subView(id) {
   return Object.assign(subSummary(s, infoKeyOf(infoArgs), mixOf(all, facts)), {
     uaString: uaOf(s, d.uaUsed), uaUsed: d.uaUsed || '', nodeList: nodes, autoUpdateDefault: readSettings().autoUpdateDefault,
     parseErrors: d.parseErrors || [], parseErrorCount: d.parseErrorCount || 0,
+    hosts: {
+      count: (d.hosts || []).length, on: usesHosts(s), error: ss.hostError || '',
+      written: ((ss.hostWritten && ss.hostWritten[s.id]) || []).map(e => ({ host: e.host, kind: e.ip ? '固定 IP' : e.alias ? '别名' : 'DNS 服务器', value: hostValueText(e) })),
+      skipped: (ss.hostSkipped && ss.hostSkipped[s.id]) || [],
+    },
   });
 }
 
@@ -184,10 +193,14 @@ export function settingsView(args, ctx) {
   };
 }
 
-/** 规则所在的范围列表：全局与各订阅。 */
+/**
+ * 规则所在的范围列表：全局与各订阅。regions 为规则表单中的地区选项 [[代码, 旗帜与名称]]，由 Surge 的脚本环境生成，
+ * 地区与名称和识别时所用的一致（见 regions.js），不随浏览器的 Intl 变化。
+ */
 export function scopesView() {
   const st = readSettings();
   return {
+    regions: allRegions().map(r => [r.code, r.flag + ' ' + r.label]),
     scopes: [{ id: 'g', name: '全局', ops: st.globalOps || [] }]
       .concat(loadSubs().map(s => ({ id: 's.' + s.id, name: s.name, ops: s.ops || [], tag: tagOf(s), enabled: s.enabled !== false, downloaded: subSummaryOf(s.id).downloaded }))),
   };
@@ -218,7 +231,7 @@ const stepView = st => ({
 export function previewView(scope, ops) {
   const opts = surgeProduceOpts();
   if (scope === 'g') {
-    const r = runPipeline(loadSubs(), Object.assign({}, readSettings(), { globalOps: ops }));
+    const r = runPipeline(loadSubs(), Object.assign({}, readSettings(), { globalOps: ops }), opts);
     const input = r.merged.length;
     const skip = new Map(r.skipped.map(x => [x.name, x.reason]));
     const finalNames = r.nodes.map(n => n.name);

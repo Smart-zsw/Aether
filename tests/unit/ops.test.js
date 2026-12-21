@@ -7,11 +7,32 @@ import { normalizeNode } from '../../src/nodes/model.js';
 const EXTRA = { ss: { cipher: 'aes-128-gcm', password: 'p' }, vless: { uuid: '11111111-2222-3333-4444-555555555555' }, trojan: { password: 'p' } };
 const N = (name, type = 'trojan', server = 'a.example.com') => normalizeNode({ name, type, server, port: 443, udp: true, ...EXTRA[type] });
 const names = r => r.nodes.map(n => n.name);
+const regionCode = s => detectRegion(s)?.code;
 
 test('地区识别', () => {
-  const code = s => (detectRegion(s) || {}).code;
-  assert.deepEqual(['🇭🇰 香港 01', 'HK-IEPL', '🇨🇳 台湾高级 1', 'Japan Tokyo', '美国 圣何塞', 'RUS 01', 'USA 02', 'Plus 03', '新加坡'].map(code), ['HK', 'HK', 'TW', 'JP', 'US', 'RU', 'US', undefined, 'SG']);
+  assert.deepEqual(['🇭🇰 香港 01', 'HK-IEPL', '🇨🇳 台湾高级 1', 'Japan Tokyo', '美国 圣何塞', 'RUS 01', 'USA 02', 'Plus 03', '新加坡'].map(regionCode), ['HK', 'HK', 'TW', 'JP', 'US', 'RU', 'US', undefined, 'SG']);
   assert.equal(removeFlags('🇭🇰  香港 🇺🇸 01'), '香港 01');
+});
+
+test('地区识别覆盖手工表以外的国家和地区：中文、英文与旗帜', () => {
+  assert.deepEqual(['立陶宛 01', '爱沙尼亚', '拉脱维亚', '保加利亚', '塞尔维亚', '北马其顿', '伊拉克', '希腊 02', '马耳他', '坦桑尼亚', '阿塞拜疆'].map(regionCode),
+    ['LT', 'EE', 'LV', 'BG', 'RS', 'MK', 'IQ', 'GR', 'MT', 'TZ', 'AZ']);
+  assert.deepEqual(['Lithuania 01', 'MALTA-2', '🇬🇷 01'].map(regionCode), ['LT', 'MT', 'GR']);
+});
+
+test('地区名称：长名称不被其中的短名称误中，手工表以外地区的英文名称按单词边界匹配', () => {
+  assert.deepEqual(['赤道几内亚 01', '几内亚 01', '巴布亚新几内亚', '南苏丹', '苏丹', '尼日利亚', '尼日尔', '印度尼西亚 01', '印度 01'].map(regionCode),
+    ['GQ', 'GN', 'PG', 'SS', 'SD', 'NG', 'NE', 'ID', 'IN']);
+  assert.deepEqual(['Nigeria', 'Niger', 'Dominican Republic', 'Dominica', 'Somalia', 'North Korea', 'Korea 01'].map(regionCode), ['NG', 'NE', 'DO', 'DM', 'SO', 'KP', 'KR']);
+  assert.equal(regionCode('马里兰 01'), 'US');
+});
+
+test('手工表地区的英文名称与后面的字母连写时也识别', () => {
+  assert.deepEqual(['TaiwanHinet', 'JapanIEPL', 'SingaporeBGP', 'GermanyFRA', 'IndiaBGP', 'NetherlandsAMS', 'VietnamHCM'].map(regionCode), ['TW', 'JP', 'SG', 'DE', 'IN', 'NL', 'VN']);
+});
+
+test('台湾：名称或台湾旗帜都识别为台湾，显示 🇨🇳', () => {
+  for (const s of ['🇹🇼 01', '台灣 01', 'Taiwan 01']) { const r = detectRegion(s); assert.deepEqual([r.code, r.flag], ['TW', '🇨🇳'], s); }
 });
 
 test('自然排序与按地区排序保持原有顺序', () => {

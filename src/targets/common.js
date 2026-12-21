@@ -3,13 +3,15 @@
  * [General] 的常用取值，以及 [Host]、重写与脚本等段的通用处理。报告文案见 reason.js。
  */
 import { getGP, groupMembers, computeClosure, pruneByUpstream } from '../surge/model.js';
-import { ALIAS_TYPES, LAN_RULESET, builtinName, getParam, kvGet, parseKV } from '../surge/parse.js';
+import { ALIAS_TYPES, LAN_RULESET, builtinName, dnsList, getParam, kvGet, parseKV } from '../surge/parse.js';
 import { bool, compareVersion, hasOwn, hash, isComment, lineSafe, lines, listFew, maskUrl, splitTop, unq } from '../util/text.js';
+import { parseUri } from '../util/uri.js';
 import { VERSION } from '../version.js';
 import { hexToBase64 } from '../util/base64.js';
 import { surgeProxyToNode } from '../nodes/parse/surge.js';
 import { REASON } from './reason.js';
 import { gateOf, titlesText, topFeature, versionText } from './features.js';
+import { gate } from './gates.js';
 
 /**
  * 发布内容里指向 Aether 自身的地址写成 {{AETHER}}<路径>{{/AETHER}}：应答时 AETHER 替换为订阅地址的公共部分
@@ -347,8 +349,12 @@ export function subnetEntries(model, g, policy, target, keyOf) {
 /** 测速地址是否为 http（部分客户端只接受 http）。 */
 export const isHttpUrl = u => /^http:\/\//i.test(String(u || ''));
 
-function isPrivateIp(s) {
-  return /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(s) || /^(fc|fd|fe80)/i.test(s) || s === '::1';
+/** DNS 可以是裸地址、带端口的地址或加密 DNS URL。裸 IPv6 的末段不是端口。 */
+function isPrivateDns(server) {
+  const uri = parseUri(server);
+  const host = uri ? uri.host : server.replace(/^\[([^\]]+)\](?::\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1');
+  return /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) ||
+    /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/i.test(host) || host === '::1' || host.toLowerCase() === 'localhost';
 }
 
 // ───────────────────────────── 规则 ─────────────────────────────
@@ -530,14 +536,8 @@ export function testTimeout(model) {
 /** 是否开启 IPv6（ipv6，未设置时为关闭）。 */
 export const ipv6On = model => bool(kvGet(model.general, 'ipv6') || 'false');
 
-/** 普通 DNS 服务器列表（dns-server，可含 system）。 */
-export const dnsServers = model => splitTop(kvGet(model.general, 'dns-server') || '').map(unq).filter(Boolean);
-
-/** 加密 DNS 地址列表（encrypted-dns-server，旧写法 doh-server）。 */
-export function encryptedDns(model) {
-  const g = model.general;
-  return splitTop(kvGet(g, 'encrypted-dns-server') || kvGet(g, 'doh-server') || '').map(unq).filter(Boolean);
-}
+export const dnsServers = model => dnsList(model.general, 'plain');
+export const encryptedDns = model => dnsList(model.general, 'encrypted');
 
 /**
  * 加密 DNS 按协议分类：schemes 为 {协议: 分类名}（如 {https: 'doh', quic: 'doq'}），协议不在其中的写进报告。
@@ -560,15 +560,14 @@ export const tunExcluded = model => kvGet(model.general, 'tun-excluded-routes') 
 // ───────────────────────────── [Host]、重写与脚本 ─────────────────────────────
 
 /**
- * [Host] 条目：去掉指向局域网 DNS 服务器的条目与以规则集为键的条目（setKeys 表示客户端支持以规则集为键，这时只去掉引用本地文件的），
- * 写进报告。返回保留的条目。
+ * [Host] 条目：去掉 DNS 服务器指向局域网的条目（server: 单独使用或跟在别名后）与以规则集为键的条目
+ * （setKeys 表示客户端支持以规则集为键，这时只去掉引用本地文件的），写进报告。返回保留的条目。
  */
 export function hostEntries(model, target, setKeys) {
   const rep = model.report, out = [];
   for (const kv of model.host) {
     const item = '[Host] ' + kv.key;
-    const m = /^server\s*:\s*(.+)$/i.exec(kv.value.trim());
-    if (m && splitTop(m[1]).map(unq).some(x => isPrivateIp(x.replace(/:\d+$/, '')))) { rep.other.push({ item, target, reason: '指向局域网 DNS 服务器' }); continue; }
+    if ((kv.parsed.servers || []).some(isPrivateDns)) { rep.other.push({ item, target, reason: '指向局域网 DNS 服务器' }); continue; }
     if (/^(RULE-SET|DOMAIN-SET):/i.test(kv.key)) {
       if (!setKeys) { rep.other.push({ item, target, reason: '不支持以规则集为键' }); continue; }
       if (!/^(RULE-SET|DOMAIN-SET):https?:\/\//i.test(kv.key)) { rep.other.push({ item, target, reason: REASON.localRuleset }); continue; }
@@ -578,10 +577,24 @@ export function hostEntries(model, target, setKeys) {
   return out;
 }
 
-/** Surge 写法的 [Host] 段（Surge、Surfboard、Shadowrocket）。 */
-export function hostSection(model, target, setKeys) {
-  const kept = hostEntries(model, target, setKeys);
-  return kept.length ? ['', '[Host]'].concat(kept.map(kv => kv.raw.trim())) : [];
+/** Surge 为带专用 DNS 的别名生成分级写法，Shadowrocket 和 Surfboard 只保留别名。 */
+export function hostSection(model, target, setKeys, used) {
+  const out = [];
+  const since = target === 'surge' && gateOf(target, 'host-alias-server');
+  for (const kv of hostEntries(model, target, setKeys)) {
+    const { alias, servers } = kv.parsed;
+    const raw = kv.raw.trim();
+    if (!alias || !servers) { out.push(raw); continue; }
+    const bare = kv.key + ' = ' + alias;
+    if (since) {
+      used.add('host-alias-server');
+      out.push(gate(since, '', raw), gate('', since, bare));
+    } else {
+      model.report.approx.push({ item: '[Host] ' + kv.key, target, reason: REASON.hostAliasServer });
+      out.push(bare);
+    }
+  }
+  return out.length ? ['', '[Host]'].concat(out) : [];
 }
 
 const REWRITE_SECTIONS = ['URL Rewrite', 'Header Rewrite', 'Body Rewrite', 'Map Local', 'Script'];

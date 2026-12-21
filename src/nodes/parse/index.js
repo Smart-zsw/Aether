@@ -3,7 +3,8 @@
  *
  * 识别顺序：sing-box JSON → Clash YAML → 含 [Proxy] / [server_local] 段的完整配置 → Base64 编码 → 逐行
  * （节点链接、Quantumult X、Loon、Surge 写法可以混在同一份订阅里）。
- * 返回 {format, nodes, errors}：nodes 为规范化后的节点；errors 为 [{line, text, reason}]，不会因单个节点出错而整体失败。
+ * 返回 {format, nodes, errors, infoLines, hosts}：nodes 为规范化后的节点；errors 为 [{line, text, reason}]，不会因单个节点出错而整体失败；
+ * infoLines 为 Surge 写法 [Panel] 中订阅信息类面板的文字，hosts 为节点专用解析（见 extras.js），只在 Clash 与 Surge 写法的订阅中出现。
  */
 import { decodeBase64, looksLikeBase64 } from '../../util/base64.js';
 import { isComment, lines } from '../../util/text.js';
@@ -15,6 +16,7 @@ import { parseUriNode } from './uri.js';
 import { isLoonLine, parseLoonLine } from './loon.js';
 import { isQuantumultXLine, parseQuantumultXLine } from './quantumult-x.js';
 import { parseSurgeLine } from './surge.js';
+import { clashHosts, panelLines, surgeHosts } from './extras.js';
 
 const MAX_DEPTH = 3;
 const snippet = s => { const t = String(s).trim(); return t.length > 80 ? t.slice(0, 77) + '…' : t; };
@@ -53,15 +55,17 @@ export function parseSubscription(input, depth = 0) {
   }
   if (isClashYaml(text)) {
     result.format = 'clash';
-    const { items } = parseClashYaml(text);
+    const { items, doc } = parseClashYaml(text);
     items.forEach((item, i) => finish(result, item, 'proxies[' + i + ']', item && item.name));
+    result.hosts = clashHosts(doc, result.nodes);
     return result;
   }
-  let body = text;
+  let body = text, sections = null;
   if (/^\s*\[(Proxy|server_local)\]\s*$/mi.test(text)) {
     const s = splitSections(text);
     body = s.Proxy || s.server_local || '';
     result.format = s.Proxy ? 'surge-profile' : 'quantumult-x-profile';
+    if (s.Proxy) sections = s;
   } else if (!/:\/\//.test(trimmed) && looksLikeBase64(trimmed) && depth < MAX_DEPTH) {
     const decoded = decodeBase64(trimmed);
     if (decoded && /[\x20-\x7e]/.test(decoded)) {
@@ -73,7 +77,7 @@ export function parseSubscription(input, depth = 0) {
   const all = lines(body);
   let any = false;
   all.forEach((ln, i) => {
-    if (isComment(ln) || /^\s*#!/.test(ln)) return;
+    if (isComment(ln)) return;
     try {
       const n = parseLine(ln);
       if (n === null) return;
@@ -85,5 +89,6 @@ export function parseSubscription(input, depth = 0) {
     }
   });
   if (result.format === 'unknown' && any) result.format = 'lines';
+  if (sections) Object.assign(result, { infoLines: panelLines(sections.Panel), hosts: surgeHosts(sections, result.nodes) });
   return result;
 }

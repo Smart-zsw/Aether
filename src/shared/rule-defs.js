@@ -1,8 +1,8 @@
 /**
  * 处理规则在管理页中的定义：名称、表单字段、表单 ⇄ 参数的转换与摘要。
  * 字段类型：text（单行）、lines（多行，每行一项）、select（单选）、checks（多选）、code（脚本）。
+ * select 与 checks 的 options 为 [[值, 文字]]；为字符串时是接口 scopes 返回的选项名，如 regions（地区选项由 Surge 的脚本环境生成）。
  */
-import { REGIONS } from '../nodes/ops/regions.js';
 import { NODE_TYPES } from '../nodes/types.js';
 import { compileRegex } from '../nodes/ops/regex.js';
 import { dedupeFormat } from '../nodes/ops/dedupe-format.js';
@@ -10,7 +10,6 @@ import { DEFAULT_INFO_KEYWORDS } from '../nodes/ops/info-keywords.js';
 
 const ON_OFF = [['on', '一并移除'], ['off', '保留']];
 const MODE = { key: 'mode', label: '方式', kind: 'select', options: [['keep', '保留匹配的节点'], ['drop', '排除匹配的节点']] };
-const REGION_OPTIONS = REGIONS.map(([code, flag, label]) => [code, flag + ' ' + label]);
 const TYPE_OPTIONS = NODE_TYPES.map(t => [t, t]);
 const list = v => String(v || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 const checked = v => (Array.isArray(v) ? v : v ? [v] : []);
@@ -42,7 +41,7 @@ export const RULE_DEFS = {
   },
   'filter.region': {
     label: '地区筛选', group: '筛选',
-    fields: [{ key: 'regions', label: '地区', kind: 'checks', options: REGION_OPTIONS }, MODE],
+    fields: [{ key: 'regions', label: '地区', kind: 'checks', options: 'regions' }, MODE],
     toArgs: f => ({ regions: checked(f.regions), mode: f.mode === 'drop' ? 'drop' : 'keep' }),
     summary: a => (a.mode === 'drop' ? '排除 ' : '保留 ') + (a.regions || []).join('、'),
   },

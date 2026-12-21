@@ -27,8 +27,8 @@ Aether 是一个 Surge 模块，运行在 Mac 版 Surge 的脚本引擎里，不
 
 ## 功能
 
-- **订阅**：填入地址即可，自动识别格式；默认依次以常见客户端的身份下载，并记住成功的那一种；读取流量与到期时间，也可手动填写；每日自动更新可设全局默认，单个订阅可跟随全局或单独开启、关闭；下载失败时保留上次的节点。
-- **节点处理**：两级规则（各机场、全局），提供筛选、重命名、旗帜、排序、重名处理、快捷设置与自定义脚本；可拖动排序、停用，编辑时实时预览每一步的结果。默认的三条全局规则（筛选信息条目、添加机场标识、重名处理）都可修改、停用或删除。
+- **订阅**：填入地址即可，自动识别格式；默认依次以常见客户端的身份下载，并记住成功的那一种；读取流量与到期时间（响应头、信息条目与 Surge 写法订阅的订阅信息面板），也可手动填写；订阅附带的节点专用解析（机场为节点服务器指定的别名与 DNS）随节点写入 Surge，可按订阅关闭；每日自动更新可设全局默认，单个订阅可跟随全局或单独开启、关闭；下载失败时保留上次的节点。
+- **节点处理**：两级规则（各机场、全局），提供筛选、重命名、旗帜、排序、重名处理、快捷设置与自定义脚本；根据中英文名称、常用简称和旗帜识别地区（地区名称来自运行环境的 Intl）；可拖动排序、停用，编辑时实时预览每一步的结果。默认的三条全局规则（筛选信息条目、添加机场标识、重名处理）都可修改、停用或删除。
 - **分发**：生成 Surge、Clash、Stash、Shadowrocket、Quantumult X、Loon、Surfboard 的配置与通用订阅；发布前逐个客户端读回输出，校验语法、名称引用、规则类型与规则集地址，以及节点数量变化，未通过时保留当前版本并发送通知；需要较新客户端版本的特性按版本自动启用，每个版本区间都单独校验；支持回滚、强制发布与导出报告。
 - **管理页**：浅色与深色主题，适配手机；总览以流向图展示从机场到各客户端的状态；`⌘K`（`Ctrl+K`）搜索页面、操作、订阅与节点；可开启公网入口，支持两步验证。
 
@@ -127,7 +127,7 @@ FINAL,节点选择,dns-failed
 
 **更新**：脚本由 Surge 每 24 小时自动更新到最新发布的版本，也可以在 Surge 的外部资源中手动更新。脚本换版本后，第一次被请求或触发时按新版本重新生成全部配置；新版本生成的内容未通过校验时，订阅暂时返回 503，Aether 会发送通知，修正配置或在管理页强制发布后恢复。模块本身需要更新时（少见），Aether 会发送通知，并在管理页总览中提示，在 Surge 的「模块」中更新即可。
 
-**卸载**：先在管理页删除所有机场订阅（写入 `[Proxy]` 的节点随之移除），再在 Surge 中删除模块。
+**卸载**：先在管理页删除所有机场订阅（写入 `[Proxy]` 的节点与 `[Host]` 的专用解析随之移除），再在 Surge 中删除模块。
 
 ## 工作原理
 
@@ -146,6 +146,7 @@ FINAL,节点选择,dns-failed
 ```
 
 - **处理顺序**：下载解析 → 该机场的规则（作用于机场原名）→ 全局规则（作用于合并后的列表）→ 重名自动加序号 → 生成 Surge 写法写入 `[Proxy]`。
+- **节点专用解析**：有的机场要求第三方客户端使用它的专用 DNS：Surge 写法的订阅在 `[Host]` 中把节点服务器域名映射为带用户标识的别名，再由订阅自己的加密 DNS 解析。Aether 从 Surge 写法订阅的 `[Host]`（别名没有 `server:` 时补上订阅的 `encrypted-dns-server`，没有时用 `dns-server`），以及 Clash 写法订阅的 `hosts` 与 `proxy-server-nameserver-policy` / `nameserver-policy` 中，取出按域名指定给本订阅节点服务器的条目（不按域名区分的全局 DNS 不取），只把最终写进 `[Proxy]` 的节点所用的域名写在本机 `[Host]` 中用户条目之后，如 `node1.node.example.net = uid123.dns.example.org, server:https://dns.doh.example.org/dns-query`。这些映射也会影响 Surge 对同一域名的其他查询，不会更改全局 DNS。与用户已有条目同键时以用户的为准，订阅详情中列出写入与跳过的条目；删除、停用订阅或关闭它的专用解析时一并移除。导出时 Surge 托管配置中别名带 `server:` 的条目写成新旧两行，低于 iOS 5.23 / Mac 6.10 的版本只写别名；Loon 写成 `别名, server="…"`；Clash 与 Stash 写成 `hosts` 与 `nameserver-policy`，并写进解析节点服务器域名用的 `proxy-server-nameserver-policy`（Stash 5.1 起支持），节点域名由别名指定的 DNS 直接解析；Quantumult X 不能给别名指定 DNS，转为给别名目标指定；Surfboard 与 Shadowrocket 只保留别名。近似转换列入导出报告。
 - **订阅更新**：自动更新的订阅每天 1:00 更新，Surge 启动时补更超过 20 小时未更新的订阅；网络错误重试一次；下载失败或只返回提示信息时保留上次的节点。是否自动更新先看订阅自身的设置，设为「跟随全局」（新建订阅的默认）时按「设置」中的「订阅默认每日自动更新」；链接只在短时间内有效、或要在机场网站上操作后才生效的机场，可以关闭全局默认或单个订阅的自动更新，改为手动更新。
 - **按客户端版本启用**：需要较新客户端版本的特性（Surge iOS 6.1 / Mac 6.13 起的 TLS 指纹、ECH 与 REALITY ML-DSA-65 验证、Quantumult X 1.9.0 起的 Hysteria2、较新 mihomo 内核才支持的协议与参数）只提供给版本够的客户端，客户端升级后下次更新配置即生效；Quantumult X 升级后需重新下载主配置。Surge 托管配置中，用到这些参数的订阅节点写成新旧两行，以 `#!REQUIREMENT` 由各台 Surge 自行选用，旧版本去掉这些参数照常连接；其他客户端按拉取时 User-Agent 中的版本提供，识别不出版本时 Quantumult X 按旧版本处理，Clash 按最新内核处理（Clash 配置首部注释写有所需的最低内核版本）。也可以在订阅地址后加 `?client=<客户端>/<版本号>` 指定版本，如 `?client=quantumult-x/1.9.0`、`?client=clash/1.19.34`：参数优先于 User-Agent，版本号只含数字和点，无效时忽略；Quantumult X 主配置引用的节点与规则资源地址会带上同一个参数。Surge 由客户端自行判断版本，不需要这个参数。发布前对每个版本区间分别校验；用到的特性与门槛显示在发布页，「客户端订阅」中可看到最近一次拉取的客户端版本，以及版本来自地址参数还是自动识别。
 - **输出**：地址为 `https://<host>:<port>/aether/<令牌>/<客户端>/Aether.<扩展名>`，例如 `surge/Aether.conf`、`clash/Aether.yaml`，完整地址见管理页「客户端订阅」。
@@ -180,7 +181,7 @@ npm run dev               # 本地预览管理页（Surge 替身环境与示例�
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc tests/runtime.cjs
 ```
 
-发版时 Release 附件必须包含 `Aether.sgmodule` 与 `dist/Aether.js`：模块与其中的脚本都从 `releases/latest/download/` 下载。发版前可在 Mac 上运行 `scripts/release-check.sh`，它构建并生成样例，用 Surge 自带的 `surge-cli --check` 校验 Surge 托管配置；设置了 `MIHOMO`（mihomo 可执行文件）与 `MIHOMO_DIR`（含 GeoIP、ASN 数据库的目录）时，另用 `mihomo -t` 校验两份 Clash 样例。
+发版时 Release 附件必须包含 `Aether.sgmodule` 与 `dist/Aether.js`：模块与其中的脚本都从 `releases/latest/download/` 下载。发版前可在 Mac 上运行 `scripts/release-check.sh`，它构建并生成样例，在 JavaScriptCore 下运行配置转换与运行时测试，并用 Surge 自带的 `surge-cli --check` 校验 Surge 托管配置；设置了 `MIHOMO`（mihomo 可执行文件）与 `MIHOMO_DIR`（含 GeoIP、ASN 数据库的目录）时，另用 `mihomo -t` 校验两份 Clash 样例。
 
 ## 致谢
 

@@ -141,7 +141,7 @@ export function Processing({ scope: scopeId }) {
               <RuleList scope={scope} ops={scope.ops} onEdit={(i, t) => setEditor({ type: t, index: i })} />
               {scope.id !== 'g' && <p class="muted small" style={{ margin: 0 }}>管理该机场的其他设置：<a href={href('subscriptions', scope.id.slice(2))}>{scope.name}</a></p>}
               <ResultPreview key={scope.id + JSON.stringify(scope.ops)} scope={scope} ops={scope.ops} />
-              {editor && <RuleEditor scope={scope.id} scopeName={scope.id === 'g' ? '全局规则' : scope.name} ops={scope.ops} index={editor.index} type={editor.type} onClose={() => setEditor(null)} />}
+              {editor && <RuleEditor scope={scope.id} scopeName={scope.id === 'g' ? '全局规则' : scope.name} ops={scope.ops} index={editor.index} type={editor.type} choices={{ regions: d.regions }} onClose={() => setEditor(null)} />}
             </div>
           </div>
         );

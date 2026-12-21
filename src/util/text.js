@@ -32,6 +32,18 @@ export function unq(s) {
   return s;
 }
 
+/** 逗号分隔的键值参数：键不区分大小写，重复时默认取最后一项。 */
+export function namedParams(parts, firstWins = false) {
+  const out = {};
+  for (const part of parts) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    const key = part.slice(0, i).trim().toLowerCase();
+    if (!firstWins || !hasOwn(out, key)) out[key] = unq(part.slice(i + 1));
+  }
+  return out;
+}
+
 /** 加双引号，并转义其中的 \ 与 "（unq 的逆操作）。 */
 export function quote(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 

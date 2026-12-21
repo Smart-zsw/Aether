@@ -186,16 +186,22 @@ function generalLines(model) {
   return out;
 }
 
-/** [Host]：每个域名只能映射一个地址。 */
+/**
+ * [Host]（手册 DNS/hostmap）：多个地址或 DNS 服务器以逗号分隔、整体加双引号；别名后用 server= 指定解析别名目标的服务器；
+ * 开启 use-local-host-item-for-proxy 时地址映射带上 use-in-proxy=true。不支持脚本解析。
+ */
 function hostLines(model) {
   const proxyUse = bool(kvGet(model.general, 'use-local-host-item-for-proxy') || 'false');
+  const list = v => (v.length > 1 ? '"' + v.join(',') + '"' : v[0]);
   const out = [];
   for (const kv of hostEntries(model, ID, false)) {
-    const v = kv.value.trim();
-    const m = /^server\s*:\s*(.+)$/i.exec(v);
-    const vals = (m ? m[1] : v).split(',').map(x => x.trim()).filter(Boolean);
-    if (vals.length > 1) model.report.approx.push({ item: '[Host] ' + kv.key, target: ID, reason: '每个域名只能映射一个地址，只保留第一个' });
-    out.push(kv.key + ' = ' + (m ? 'server:' : '') + vals[0] + (proxyUse && !m ? ',use-in-proxy=true' : ''));
+    const v = kv.parsed;
+    let line;
+    if (v.ip) line = list(v.ip) + (proxyUse ? ',use-in-proxy=true' : '');
+    else if (v.alias) line = v.alias + (v.servers ? ', server="' + v.servers.join(',') + '"' : '');
+    else if (v.servers) line = 'server:' + list(v.servers);
+    else { model.report.other.push({ item: '[Host] ' + kv.key, target: ID, reason: '不支持这种映射写法' }); continue; }
+    out.push(kv.key + ' = ' + line);
   }
   return out.length ? ['', '[Host]'].concat(out) : [];
 }
