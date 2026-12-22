@@ -4,7 +4,7 @@
  * 定时任务、事件与管理页的生成拿不到锁时留下「待重做」标记，由它们之中正在运行的一个在结束前再生成一次，
  * 或由下一个开始的合并进本轮，最新的改动不会丢；订阅请求触发的生成（onRequest）不读写这个标记。
  */
-import { K, ADMIN_HOST, api, logEvent, notify, now, sread, swrite } from '../runtime/env.js';
+import { K, ADMIN_HOST, api, logEvent, notify, now, sraw, sread, swrite } from '../runtime/env.js';
 import { adminUrl } from '../runtime/args.js';
 import { readSettings } from '../runtime/settings.js';
 import { generate } from './generate.js';
@@ -231,8 +231,11 @@ function mergeOpts(a, b) {
   return out;
 }
 
-/** 签名：配置与外部资源的轻量签名，加上影响生成结果的设置与 Aether 版本（升级后按新版本重新生成）。 */
-function fullSig(ls, settings) { return ls.sig + '|keys=' + (settings.exportSecrets ? 1 : 0) + '|v=' + VERSION; }
+/**
+ * 签名：配置与外部资源的轻量签名，加上影响生成结果的设置、订阅写入的节点记录（其他客户端用到、Surge 写法中没有的参数只在其中）
+ * 与 Aether 版本（升级后按新版本重新生成）。
+ */
+function fullSig(ls, settings) { return [ls.sig, 'keys=' + (settings.exportSecrets ? 1 : 0), 'nodes=' + hash(sraw(K.managed) || ''), 'v=' + VERSION].join('|'); }
 
 /**
  * 执行一轮生成。seen.sigAt 记下最后一次开始读取签名的时间（毫秒），用于判断之后的重做请求是否已被本轮覆盖。

@@ -19,6 +19,10 @@
       revision: 1, sections: Object.assign({}, opts.sections), resources: Object.assign({}, opts.resources),
     };
     const names = () => Object.keys(env.sections);
+    let flip = false;
+    const reorder = v => Array.isArray(v) ? v.map(reorder) : v && typeof v === 'object'
+      ? Object.fromEntries((flip ? Object.keys(v).reverse() : Object.keys(v)).map(k => [k, reorder(v[k])])) : v;
+    const shuffled = v => { flip = !flip; return reorder(v); };
     G.$persistentStore = {
       read: k => (hasOwn(env.store, k) ? env.store[k] : null),
       write: (v, k) => { if (v == null) delete env.store[k]; else env.store[k] = String(v); return true; },
@@ -37,7 +41,8 @@
         if (changed) env.revision++;
         return cb({ section: body.name, changed, revision: env.revision });
       }
-      if (path === '/v1/policy_groups') return cb(opts.groups ? opts.groups(env) : {});
+      // 与 Surge 一致：每次应答的策略组与成员字段的顺序不固定
+      if (path === '/v1/policy_groups') return cb(shuffled(opts.groups ? opts.groups(env) : {}));
       if (path === '/v1/external_resources') return cb({ defines: [] });
       cb(null);
     };

@@ -29,7 +29,9 @@ export async function lightSig() {
   await Promise.all(ro.map(s => api('GET', '/v1/profiles/section', { name: s.section }).then(x => { roHash[s.section] = hash((x && x.content) || ''); })));
   const sp = secs.sections.map(s => [s.section, s.revision, s.lines, s.exists, roHash[s.section] || ''].join('|')).join('\n');
   const rp = defs.map(d => d.path + '|' + (d.updatedAt || 0) + '|' + (d.ready ? 1 : 0)).sort().join('\n');
-  return { sig: hash(sp + '\n#\n' + rp + '\n#\n' + JSON.stringify(pg)), secs: secs.sections, defs, groups: pg };
+  // Surge 每次返回的策略组与成员字段的顺序都不同，按组名排序并只取有意义的字段；lineHash 随成员的定义变化
+  const gp = JSON.stringify(Object.keys(pg).sort().map(n => [n, Array.isArray(pg[n]) ? pg[n].map(m => [m.name, m.isGroup, m.lineHash]) : null]));
+  return { sig: hash(sp + '\n#\n' + rp + '\n#\n' + gp), secs: secs.sections, defs, groups: pg };
 }
 
 /** 带缓存地下载外部地址：Surge 侧 updatedAt 变化、缓存过期或强制时才重新下载；失败时使用缓存。 */

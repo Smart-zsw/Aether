@@ -190,6 +190,9 @@
       patch({ retryAt: 1 });
       await env.asCron();
       ok(cur().body.clash.includes('flaky.example.com'), '重试时间到后，配置没有变化也补上下载失败的规则集');
+      env.store['aether.managed'] = env.store['aether.managed'].replace('"client-fingerprint":"firefox"', '"client-fingerprint":"safari"');
+      await env.asCron();
+      ok(/"client-fingerprint":"safari"/.test(cur().body.clash), '只有其他客户端用到的节点参数变化时也重新生成');
       G.$surge.logbook = logbook0;
       env.sections.Rule = rules0;
       env.revision++;
