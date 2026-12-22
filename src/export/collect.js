@@ -60,7 +60,7 @@ function remoteRulesetUrls(rules) {
   return out;
 }
 
-/** 采集生成所需的全部输入。 */
+/** 采集生成所需的全部输入。incomplete 表示有外部内容没有下载到（缺少，或使用了旧缓存），之后应重试。 */
 export async function collect(ls, opts = {}) {
   const warn = [];
   const sections = {};
@@ -72,6 +72,12 @@ export async function collect(ls, opts = {}) {
   });
   const defByPath = {};
   ls.defs.forEach(d => { defByPath[d.path] = d; });
+  let incomplete = false;
+  const fetchExternal = async (url, opt) => {
+    const c = await cachedFetch(url, defByPath[url], opt);
+    if (c.failed || c.stale) incomplete = true;
+    return c;
+  };
 
   // 外部策略组
   const extGroups = [];
@@ -86,7 +92,7 @@ export async function collect(ls, opts = {}) {
   await pool(extGroups, 4, async gi => {
     // 取不到列表的组记为 failed：原因已写进警告，建模时不重复提示
     if (!/^https?:\/\//i.test(gi.url)) { warn.push('外部策略组「' + gi.name + '」引用本地文件，脚本无法读取'); externalLists[gi.name] = { failed: true }; return; }
-    const c = await cachedFetch(gi.url, defByPath[gi.url], { policy: 'DIRECT', force: opts.forceExternal, maxAge: 86400 });
+    const c = await fetchExternal(gi.url, { policy: 'DIRECT', force: opts.forceExternal, maxAge: 86400 });
     if (c.failed) { warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.failed + '）'); externalLists[gi.name] = { failed: true }; return; }
     if (c.stale) warn.push('外部策略组「' + gi.name + '」的策略列表下载失败（' + c.stale + '），已使用 ' + fmtTime(c.at) + ' 的缓存');
     externalLists[gi.name] = { text: c.text };
@@ -102,7 +108,7 @@ export async function collect(ls, opts = {}) {
     const batch = queue.filter(x => !seen[x.url] && (seen[x.url] = true));
     const next = [];
     await pool(batch, 16, async x => {
-      const c = await cachedFetch(x.url, defByPath[x.url], { maxAge: 3 * 86400, force: opts.forceRulesets });
+      const c = await fetchExternal(x.url, { maxAge: 3 * 86400, force: opts.forceRulesets });
       if (c.failed) { warn.push('规则集 ' + maskUrl(x.url) + ' 下载失败（' + c.failed + '）'); return; }
       rulesets[x.url] = { text: c.text };
       if (!x.domainSet) remoteRulesetUrls(parseRulesetText(c.text)).forEach(y => next.push(y));
@@ -110,5 +116,5 @@ export async function collect(ls, opts = {}) {
     queue = next;
   }
   const userinfo = extGroups.length === 1 && userinfos.length === 1 ? String(userinfos[0]) : null;
-  return { input: { sections, resolvedGroups: ls.groups, externalLists, rulesets }, warn, userinfo, externalCount: extGroups.length };
+  return { input: { sections, resolvedGroups: ls.groups, externalLists, rulesets }, warn, incomplete, userinfo, externalCount: extGroups.length };
 }

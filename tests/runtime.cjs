@@ -164,6 +164,37 @@
       await env.asEvent('engine-started');
       ok(env.httpGets.some(o => o.url === AIRPORT), '开启自动更新后，启动时补更已到期的订阅');
 
+      // 没有订阅参与自动更新时，定时任务只在配置有变化时重新生成；规则集下载失败时配置没变也重试；正常完成不写 Surge 的最近事件
+      await save({ uaPreset: 'auto', autoUpdate: false });
+      const book = [], logbook0 = G.$surge.logbook, rules0 = env.sections.Rule;
+      const state = () => JSON.parse(env.store['aether.state']);
+      const patch = o => { env.store['aether.state'] = JSON.stringify(Object.assign(state(), o)); };
+      G.$surge.logbook = x => book.push(x);
+      await env.asEvent('profile-reloaded');
+      patch({ lastRunAt: 1, retryAt: null });
+      env.httpGets = [];
+      await env.asCron();
+      ok(state().lastRunAt === 1 && !env.httpGets.length, '没有变化时定时任务不下载、不重新生成');
+      env.sections.Rule = 'DOMAIN,cron.example.com,DIRECT\n' + rules0;
+      env.revision++;
+      await env.asCron();
+      ok(cur().body.clash.includes('cron.example.com') && !book.length, '配置有变化时定时任务重新生成，不写最近事件');
+      const flaky = 'https://rules.example.com/flaky.list';
+      env.sections.Rule = 'RULE-SET,' + flaky + ',DIRECT\n' + rules0;
+      env.revision++;
+      await env.asCron();
+      ok(!cur().body.clash.includes('flaky.example.com') && state().retryAt > state().lastRunAt, '规则集下载失败时记下重试时间');
+      env.resources[flaky] = 'DOMAIN,flaky.example.com';
+      await env.asCron();
+      ok(!cur().body.clash.includes('flaky.example.com'), '重试时间未到时不反复下载');
+      patch({ retryAt: 1 });
+      await env.asCron();
+      ok(cur().body.clash.includes('flaky.example.com'), '重试时间到后，配置没有变化也补上下载失败的规则集');
+      G.$surge.logbook = logbook0;
+      env.sections.Rule = rules0;
+      env.revision++;
+      await env.asEvent('profile-reloaded');
+
       // 跟随全局：全局默认关闭后跟随全局的订阅不补更，单独开启的不受影响
       await act('auto-update-default', { enabled: false });
       await save({ uaPreset: 'auto', autoUpdate: null });

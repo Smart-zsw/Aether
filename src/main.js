@@ -1,7 +1,7 @@
 /**
  * 入口：按脚本类型分派。
  *   http-request：订阅与管理页（本机入口与公网入口）的应答
- *   cron（每天 1:00）：更新开启自动更新的订阅，然后重新导出
+ *   cron（每天 1:00）：更新开启自动更新的订阅，然后重新导出；没有这样的订阅时与事件一样按需重新导出
  *   event：engine-started 时补更其中已到期的订阅；engine-started 与 profile-reloaded 都按需重新导出
  */
 import { ADMIN_HOST, K, hdr, notify, randomToken, sread, swrite } from './runtime/env.js';
@@ -9,7 +9,7 @@ import { adminUrl, moduleOutdated, parseArgs } from './runtime/args.js';
 import { VERSION } from './version.js';
 import { ensureToken, publicAdminPath } from './runtime/settings.js';
 import { regenerate } from './export/publish.js';
-import { refreshSubs, isAutoUpdate, isDue, initDefaults } from './subscriptions/index.js';
+import { refreshSubs, hasAutoUpdate, isAutoUpdate, isDue, initDefaults } from './subscriptions/index.js';
 import { parseUrl, respond, serveSub } from './http/serve.js';
 import { serveAdmin, serveManage } from './http/admin.js';
 import * as testing from './testing.js';
@@ -69,12 +69,13 @@ export async function main() {
   remindModule(args);
   const why = type === 'event' ? ((typeof $event !== 'undefined' && $event && $event.name) || 'event') : (type || 'manual');
   try {
-    if (why === 'cron' || why === 'manually') {
+    const daily = why === 'manually' || (why === 'cron' && hasAutoUpdate());
+    if (daily) {
       await refreshSubs(isAutoUpdate);
     } else if (why === 'engine-started') {
       await refreshSubs(s => isAutoUpdate(s) && isDue(s));
     }
-    const r = await regenerate(args, why, why === 'cron' || why === 'manually' ? { full: true } : {});
+    const r = await regenerate(args, why, daily ? { full: true } : {});
     console.log('Aether：' + JSON.stringify(r));
   } catch (e) {
     console.log('Aether 出错：' + ((e && e.stack) || e));

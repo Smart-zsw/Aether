@@ -144,6 +144,8 @@ export const followsDefault = s => s.autoUpdate !== true && s.autoUpdate !== fal
 export function isAutoUpdate(s) {
   return followsDefault(s) ? readSettings().autoUpdateDefault : s.autoUpdate;
 }
+/** 是否有已启用的订阅参与自动更新。 */
+export const hasAutoUpdate = () => loadSubs().some(s => s.enabled !== false && isAutoUpdate(s));
 export const isDue = s => now() - (subSummaryOf(s.id).at || 0) >= REFRESH_INTERVAL;
 
 /** 写入本机 [Proxy] 的生成选项：按本机 Surge 的平台与版本（surgeInfo），由 features.js 判断可用的分级特性。 */
@@ -338,7 +340,7 @@ export async function syncProxy() {
     });
     if (swriteIfChanged(K.managed, managed) === false) logEvent('warn', '订阅', '节点记录保存失败（可能超出 Surge 持久化存储的大小限制），导出给其他客户端时这些节点会按 Surge 写法转换');
     Object.assign(ss, { at: now(), error: null, count: managed.length, skipped: result.skipped.slice(0, 100) });
-    if (changed) logEvent('info', '订阅', '节点已写入 Surge 配置：' + managed.length + ' 个', true);
+    if (changed) logEvent('info', '订阅', '节点已写入 Surge 配置：' + managed.length + ' 个');
     await syncHosts(result.hosts, managed, opts.features, ss);
     return { changed, count: managed.length, skipped: result.skipped, hostError: ss.hostError };
   } catch (e) {
@@ -384,7 +386,7 @@ async function syncHosts(hosts, managed, features, ss) {
       return { ids: add, add };
     });
     Object.assign(ss, { hostWritten: written, hostSkipped: skipped });
-    if (changed) logEvent('info', '订阅', '节点专用解析已写入 Surge 配置：' + add.length + ' 条', true);
+    if (changed) logEvent('info', '订阅', '节点专用解析已写入 Surge 配置：' + add.length + ' 条');
   } catch (e) {
     ss.hostError = String((e && e.message) || e);
     logEvent('error', '订阅', '节点专用解析写入 Surge 配置失败：' + ss.hostError);

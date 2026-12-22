@@ -16,6 +16,8 @@ import { collect, lightSig } from './collect.js';
 import { managedNodes } from '../subscriptions/index.js';
 
 export const LOCK_TTL = 290;
+/** 有外部内容没有下载到时，配置没有变化也重新生成的最短间隔（秒）；地址长期失效时，连续的配置重载不会反复下载。 */
+const RETRY_INTERVAL = 3600;
 
 /**
  * 取锁，成功时返回本次的锁标识，失败返回 null。存储没有原子操作：写入后稍等片刻再读回确认，
@@ -252,9 +254,11 @@ async function regenerateOnce(args, why, opts, seen) {
     runSig = fullSig(ls, settings);
     if (opts.manual) st.pinSig = null;
     // 回滚后配置没有变化时保持回滚的版本，不被定时任务重新生成覆盖
-    if (st.pinSig && st.pinSig === fullSig(ls, settings)) return { skipped: 'pinned' };
-    // 当前版本内容很大，跳过判断只看元数据里是否有当前版本，确定要生成时再读取
-    if (!opts.full && (sread(K.meta) || {}).cur && st.sig === fullSig(ls, settings) && st.lastRunAt && now() - st.lastRunAt < 86400) return { skipped: 'unchanged' };
+    if (st.pinSig && st.pinSig === runSig) return { skipped: 'pinned' };
+    // 配置与外部资源没有变化时不重新生成，除非上一轮留下的重试时间（retryAt）已到。
+    // 当前版本内容很大，这里只看元数据里是否有当前版本，确定要生成时再读取
+    const retry = st.retryAt && now() >= st.retryAt;
+    if (!opts.full && !retry && st.sig === runSig && (sread(K.meta) || {}).cur) return { skipped: 'unchanged' };
     if (why === 'engine-started' && ls.defs.some(d => !d.local && !d.ready)) return { skipped: 'not-ready' };
     let col;
     for (let i = 0; ; i++) {
@@ -272,14 +276,14 @@ async function regenerateOnce(args, why, opts, seen) {
     st.pinSig = null;
     st.lastRunAt = now();
     st.why = why;
+    st.retryAt = col.incomplete ? now() + RETRY_INTERVAL : null;
     if (res.check.ok) {
       const changed = publish(out, cur);
       setPending(null);
       st.lastReasons = [];
-      st.lastError = null;
       st.versionFail = null;
       if (st.alerted) { notify('Aether', '配置已恢复发布', summary(out.counts), adminUrl(args, ADMIN_HOST)); st.alerted = null; }
-      if (changed) logEvent('info', '发布', '已发布：' + summary(out.counts), true);
+      if (changed) logEvent('info', '发布', '已发布：' + summary(out.counts));
       return { published: true, changed };
     }
     setPending(out);
@@ -290,7 +294,7 @@ async function regenerateOnce(args, why, opts, seen) {
   } catch (e) {
     const msg = String((e && e.message) || e);
     st.lastRunAt = now();
-    st.lastError = msg;
+    st.retryAt = now();
     st.lastReasons = ['生成失败：' + msg];
     failed(st.lastReasons);
     logEvent('error', '发布', '生成失败：' + msg);
