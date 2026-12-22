@@ -8,14 +8,13 @@ import { moduleOutdated } from '../runtime/args.js';
 import { TARGETS } from '../targets/registry.js';
 import { clientText, fromParam, sinceText, titleOf as featureTitle } from '../targets/features.js';
 import { publicOrigin, subBase } from '../http/serve.js';
-import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, followsDefault, managedIndex, usesHosts, REFRESH_INTERVAL } from '../subscriptions/index.js';
+import { activeInfoArgs, infoKeyOf, mixOf, nodeFacts, subSummaryOf, subTraffic, loadSubs, subData, subOps, tagOf, withSource, runPipeline, surgeProduceOpts, isAutoUpdate, followsDefault, managedIndex, usesHosts, REFRESH_INTERVAL } from '../subscriptions/index.js';
 import { uaOf, uaPresetOf } from '../subscriptions/ua.js';
 import { nodeToSurge } from '../nodes/produce/surge.js';
 import { applyOperators } from '../nodes/ops/index.js';
 import { allRegions } from '../nodes/ops/regions.js';
 import { hostValueText } from '../surge/parse.js';
 import { LOCK_TTL, loadMeta } from '../export/publish.js';
-import { trafficFromInfo } from '../subscriptions/traffic.js';
 import { maskUrl } from '../util/text.js';
 import { ruleLabel } from '../shared/rule-defs.js';
 import { listSessions } from '../auth/session.js';
@@ -56,7 +55,7 @@ function subSummary(s, infoKey, mix) {
     autoUpdate: auto, autoUpdateSetting: followsDefault(s) ? null : s.autoUpdate,
     nodes: m.count, downloaded: m.downloaded, error: m.error, at: m.at, tryAt: m.tryAt,
     stale: auto && !!m.at && now() - m.at > REFRESH_INTERVAL * 2,
-    format: m.format, traffic: trafficFromInfo(m.userinfo, m.nameInfo, s.manual), manual: s.manual || null, ops: (s.ops || []).length,
+    format: m.format, traffic: subTraffic(s, m), manual: s.manual || null, ops: (s.ops || []).length,
     uaPreset: uaPresetOf(s), ua: uaPresetOf(s) === 'custom' ? s.ua : '', tag: s.tag == null ? null : s.tag, tagText: tagOf(s),
   });
 }

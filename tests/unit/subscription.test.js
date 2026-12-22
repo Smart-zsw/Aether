@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSubscription } from '../../src/nodes/parse/index.js';
 import { encodeBase64 } from '../../src/util/base64.js';
-import { infoFromNames, trafficOf } from '../../src/subscriptions/traffic.js';
+import { infoFromNames, totalUserinfo, trafficFromInfo } from '../../src/subscriptions/traffic.js';
 
 const G = 1024 ** 3;
+const trafficOf = (userinfo, names, manual) => trafficFromInfo(userinfo, infoFromNames(names), manual);
 
 const UUID = '11111111-2222-3333-4444-555555555555';
 const names = r => r.nodes.map(n => n.type + ':' + n.name);
@@ -161,4 +162,15 @@ test('剩余量与总量成对出现时不误算为已用，响应头区分缺�
 test('[Panel]：只读订阅信息类面板', () => {
   const p = parseSubscription('[Proxy]\nHK = trojan, a.example.com, 443, password=p\n[Panel]\nNet = title=网速, content=Downloads: 3MB/s\nSubInfo = title=Example, content=剩余流量：190GB');
   assert.deepEqual(p.infoLines, ['剩余流量：190GB']);
+});
+
+test('流量合计：混合响应头、面板与手动设置，到期取最晚；有一个未知时各项为 0', () => {
+  const header = trafficFromInfo('upload=' + G + '; download=' + 9 * G + '; total=' + 100 * G + '; expire=1800000000');
+  const panel = trafficFromInfo(null, { remaining: 190 * G, total: 200 * G, expire: 1790000000 }, { total: 300 * G });
+  assert.equal(totalUserinfo([header, panel]), 'upload=' + G + '; download=' + 119 * G + '; total=' + 400 * G + '; expire=1800000000');
+  const longTerm = trafficFromInfo(null, { used: G, total: 10 * G, longTerm: true });
+  assert.match(totalUserinfo([longTerm, header]), /; expire=1800000000$/, '长期有效的订阅不参与到期比较');
+  assert.doesNotMatch(totalUserinfo([longTerm, longTerm]), /expire/, '都没有截止日期时不写到期');
+  assert.equal(totalUserinfo([header, trafficFromInfo(null, null, { total: 50 * G, expire: 'never' })]), 'upload=0; download=0; total=0');
+  assert.equal(totalUserinfo([]), 'upload=0; download=0; total=0');
 });

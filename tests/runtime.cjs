@@ -203,6 +203,22 @@
       ok(pub.counts && pub.counts.byTarget.clash.nodes > 0 && !('body' in pub), '发布接口不输出配置正文');
     },
     async () => {
+      // 客户端显示的流量为已启用订阅的合计，应答时计算：增加、停用、删除订阅后不必重新发布
+      const G = 1024 ** 3, at = cur().at;
+      const usage = async () => (await request(SUBURL() + 'clash/Aether.yaml', { method: 'HEAD' })).response.headers['subscription-userinfo'];
+      const one = 'upload=' + G + '; download=' + G + '; total=' + 100 * G + '; expire=1798000000';
+      eq(await usage(), one, '一个订阅的流量');
+      env.resources['https://extra.example.com/sub'] = { headers: { 'Subscription-Userinfo': 'upload=0; download=' + 3 * G + '; total=' + 50 * G + '; expire=1799000000' }, body: airportYaml };
+      const id = (await act('sub-add', { name: 'Extra', url: 'https://extra.example.com/sub' })).data.id;
+      eq(await usage(), 'upload=' + G + '; download=' + 4 * G + '; total=' + 150 * G + '; expire=1799000000', '两个订阅合计，到期取最晚');
+      await act('sub-enable', { id, enabled: false });
+      eq(await usage(), one, '停用的订阅不计入');
+      await act('sub-enable', { id, enabled: true });
+      await act('sub-remove', { id });
+      eq(await usage(), one, '删除的订阅不计入');
+      eq(cur().at, at, '流量变化不需要重新发布');
+    },
+    async () => {
       // 订阅地址：托管配置首行、令牌校验与限速、更换令牌
       const base = SUBURL();
       const r = (await request(base + 'surge/Aether.conf')).response;

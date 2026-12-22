@@ -13,7 +13,7 @@ import { bool, hash } from '../util/text.js';
 import { thresholds } from '../targets/gates.js';
 import { VERSION } from '../version.js';
 import { collect, lightSig } from './collect.js';
-import { managedNodes, subsUserinfo } from '../subscriptions/index.js';
+import { managedNodes } from '../subscriptions/index.js';
 
 export const LOCK_TTL = 290;
 
@@ -268,7 +268,6 @@ async function regenerateOnce(args, why, opts, seen) {
     const res = generate(col.input, { prev: cur && cur.counts, exportSecrets: settings.exportSecrets, nodeOverrides: managedNodes() });
     const out = pack(res, col);
     out.listen = listenHint(col.input.sections['General']);
-    if (!out.userinfo) out.userinfo = subsUserinfo();
     st.sig = runSig = fullSig(ls, settings);
     st.pinSig = null;
     st.lastRunAt = now();

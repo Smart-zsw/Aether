@@ -19,7 +19,7 @@
  */
 import { K, api, hdr, httpGet, logEvent, now, pool, sread, subSummaryKey, swrite, swriteIfChanged, surgeInfo } from '../runtime/env.js';
 import { detectRegion } from '../nodes/ops/regions.js';
-import { infoFromNames } from './traffic.js';
+import { infoFromNames, totalUserinfo, trafficFromInfo } from './traffic.js';
 import { loadSettings, readSettings, saveSettings } from '../runtime/settings.js';
 import { parseSubscription } from '../nodes/parse/index.js';
 import { applyOperators, dedupe, infoIndexes, SOURCE, DEFAULT_SOURCE_TEMPLATE, DEFAULT_INFO_ARGS } from '../nodes/ops/index.js';
@@ -93,6 +93,9 @@ export function dropSubData(id) {
 export function subSummaryOf(id) {
   return sread(subSummaryKey(id)) || buildSummary({}, null);
 }
+
+/** 订阅的流量与到期（见 trafficFromInfo），m 为订阅摘要。 */
+export const subTraffic = (s, m = subSummaryOf(s.id)) => trafficFromInfo(m.userinfo, m.nameInfo, s.manual);
 
 /** 全局的筛选规则变化后，重算分布统计已过期的摘要。 */
 export function refreshSummaries() {
@@ -410,8 +413,12 @@ export function managedNodes() {
   return m;
 }
 
-/** 只有一个已启用订阅时，把它的流量信息带给客户端。 */
-export function subsUserinfo() {
+/**
+ * 提供给客户端的流量信息：已启用订阅的合计（见 totalUserinfo），应答时按当前的订阅计算，启用、停用或删除后无需重新发布。
+ * 没有已启用的订阅时使用 external（配置中外部策略组的流量信息，见 collect.js）。
+ */
+export function subsUserinfo(external) {
   const on = loadSubs().filter(s => s.enabled !== false);
-  return on.length === 1 ? subSummaryOf(on[0].id).userinfo || null : null;
+  if (!on.length && external) return external;
+  return totalUserinfo(on.map(s => subTraffic(s)));
 }

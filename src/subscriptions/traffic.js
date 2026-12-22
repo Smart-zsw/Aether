@@ -60,15 +60,10 @@ function parseUserinfo(s) {
 }
 
 /**
- * 合并后的流量与到期：{used, total, remaining, expire, longTerm, guessed, resetDays, manual}；
- * 什么都不知道时只有推测的长期有效（total 为 0，used、remaining 为 null）。
- * manual = {total: 字节数, expire: 'never' | Unix 秒}，为手动设置的值。
+ * 合并后的流量与到期：{used, upload, total, remaining, expire, longTerm, guessed, resetDays, manual}，upload 为 used 中的上传部分
+ * （只有响应头能区分，其余来源为 0）；什么都不知道时只有推测的长期有效（total 为 0，used、remaining 为 null）。
+ * nameInfo 为 infoFromNames 的结果（订阅摘要里保存的那份）；manual = {total: 字节数, expire: 'never' | Unix 秒}，为手动设置的值。
  */
-export function trafficOf(userinfo, names, manual) {
-  return trafficFromInfo(userinfo, infoFromNames(names || []), manual);
-}
-
-/** 同 trafficOf，nameInfo 为预先算好的 infoFromNames 结果（订阅摘要里保存的那份）。 */
 export function trafficFromInfo(userinfo, nameInfo, manual) {
   const h = parseUserinfo(userinfo);
   const n = nameInfo || {};
@@ -77,6 +72,7 @@ export function trafficFromInfo(userinfo, nameInfo, manual) {
   t.total = m.total || h.total || n.total || 0;
   const headerUsage = h.upload != null || h.download != null;
   t.used = headerUsage ? (h.upload || 0) + (h.download || 0) : n.used ?? null;
+  t.upload = h.upload || 0;
   if (t.used == null && n.remaining != null && t.total) t.used = Math.max(0, t.total - n.remaining);
   t.remaining = t.total && t.used != null ? Math.max(0, t.total - t.used) : n.remaining ?? null;
   if (m.expire === 'never') t.longTerm = true;
@@ -88,4 +84,21 @@ export function trafficFromInfo(userinfo, nameInfo, manual) {
   if (n.resetDays != null) t.resetDays = n.resetDays;
   t.manual = { total: !!m.total, expire: !!m.expire };
   return t;
+}
+
+/**
+ * 多个订阅的流量合计（list 为各订阅的 trafficFromInfo 结果），写成 subscription-userinfo 响应头。
+ * 到期取有截止日期的订阅中最晚的一个，都没有截止日期时不写。任何一个订阅的总量或已用量未知时合计没有意义，各项写 0：
+ * 有的客户端收不到这个响应头时会一直显示上一次的数字，因此不能省略。
+ */
+export function totalUserinfo(list) {
+  let upload = 0, used = 0, total = 0, expire = 0;
+  for (const t of list) {
+    if (!t.total || t.used == null) return 'upload=0; download=0; total=0';
+    upload += t.upload;
+    used += t.used;
+    total += t.total;
+    expire = Math.max(expire, t.expire || 0);
+  }
+  return 'upload=' + upload + '; download=' + (used - upload) + '; total=' + total + (expire ? '; expire=' + expire : '');
 }

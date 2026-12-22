@@ -11,6 +11,7 @@ import { renderFor, renderKey } from '../targets/gates.js';
 import { AETHER, AETHER_END, parseRulesetId } from '../targets/common.js';
 import { RULESET_CLIENT, RULESET_PATH, convertRuleset } from '../targets/rules.js';
 import { LAN_RULESET } from '../surge/parse.js';
+import { subsUserinfo } from '../subscriptions/index.js';
 import { decodeBase64 } from '../util/base64.js';
 import { hash } from '../util/text.js';
 import { VERSION } from '../version.js';
@@ -179,8 +180,8 @@ export async function serveSub(args, req, u, regenerate) {
     'Content-Type': target.contentType,
     'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(name),
     ETag: etag,
+    'subscription-userinfo': subsUserinfo(cur.userinfo),
   }, target.headers || {});
-  if (cur.userinfo) headers['subscription-userinfo'] = cur.userinfo;
   const pulls = sread(K.pulls) || {};
   pulls[owner] = { at: now(), ip, ua: ua.slice(0, 120), client };
   swrite(K.pulls, pulls);
