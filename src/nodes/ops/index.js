@@ -28,7 +28,7 @@ const WEBSITE = /^[\w-]+(\.[\w-]+)*\.(com|net|org|pw|cc|me|io|co|xyz|top|club|cl
 
 /**
  * 找出信息条目，返回它们在 nodes 中的序号集合。a = {keywords, website, sameServer, badServer}，缺省时使用默认值：
- * keywords 名称包含任一关键词；website 名称本身是网址（如「🏠 INFI.pw」）；badServer 服务器地址明显无效；
+ * keywords 名称包含任一关键词；website 名称本身是网址（如「🏠 example.com」）；badServer 服务器地址明显无效；
  * sameServer 与已认定的信息条目指向同一服务器、且名称中识别不出地区的条目（机场常用同一节点承载多条提示）。
  */
 export function infoIndexes(nodes, a = {}) {

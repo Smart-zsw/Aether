@@ -1,32 +1,40 @@
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { act } from '../lib/api.js';
-import { useResource } from '../lib/hooks.js';
+import { useResource, useRows } from '../lib/hooks.js';
 import { ago, dateTime } from '../lib/format.js';
 import { PUBLISH_STATE } from '../lib/status.js';
-import { Button, Kpi, Loading, Notice, PageHead, Row, Section } from '../components/ui.jsx';
+import { Button, Empty, Kpi, Loading, Notice, PageHead, Row, Section, ShowMore } from '../components/ui.jsx';
 import { confirmDialog } from '../components/overlay.jsx';
 
 const WHY = { 'profile-reloaded': '配置重载', 'engine-started': 'Surge 启动', cron: '每日定时', manual: '管理页手动', manually: '脚本手动运行', 'first-request': '首次请求', 'version-changed': '脚本更新' };
 const TABS = [['nodes', '未导出的节点'], ['groups', '策略组调整'], ['rules', '未导出的规则'], ['rulesets', '规则集调整'], ['approx', '近似转换'], ['other', '其他']];
+const REPORT_LIMIT = 50;
+const NONE = [];
 const num = v => v == null ? '—' : v;
 
 /** 导出报告。条目为 {item, target, reason}，target 为客户端 id，titles 给出其显示名称。 */
 function Report({ rep, titles }) {
   const tabs = TABS.filter(([k]) => rep[k] && rep[k].length);
-  const [tab, setTab] = useState(tabs.length ? tabs[0][0] : null);
-  const [target, setTarget] = useState('');
-  if (!tabs.length && !(rep.warn && rep.warn.length)) return <p class="muted">所有内容都已按原样导出到各客户端。</p>;
-  const list = tab ? rep[tab] || [] : [];
+  // target 为筛选的客户端，只对当前标签有效
+  const [view, setView] = useState({ tab: '', target: '' });
+  // 重新生成后，原来选的标签或客户端可能已没有内容，这时回到第一个标签、全部客户端
+  const tab = tabs.some(([k]) => k === view.tab) ? view.tab : tabs.length ? tabs[0][0] : '';
+  const list = rep[tab] || NONE;
   const targets = Array.from(new Set(list.map(x => x.target).filter(Boolean)));
-  const shown = list.filter(x => !target || x.target === target);
+  const target = targets.includes(view.target) ? view.target : '';
+  const shown = useMemo(() => (target ? list.filter(x => x.target === target) : list), [list, target]);
+  const { rows, ...more } = useRows(shown, REPORT_LIMIT, tab + ' ' + target, (x, i) => (
+    <tr key={i}><td class="mono">{x.item}</td><td class="nowrap">{titles[x.target]}</td><td class="muted">{x.reason}</td></tr>
+  ));
+  if (!tabs.length && !(rep.warn && rep.warn.length)) return <div class="panel"><Empty title="没有需要留意的内容">所有内容都已按原样导出到各客户端。</Empty></div>;
   return (
     <div class="stack">
       {tabs.length > 0 && (
         <div class="panel">
           <div class="tabs" role="tablist">
-            {tabs.map(([k, t]) => <button key={k} type="button" role="tab" class="tab" aria-selected={tab === k ? 'true' : 'false'} onClick={() => { setTab(k); setTarget(''); }}>{t}<span class="count">{rep[k].length}</span></button>)}
+            {tabs.map(([k, t]) => <button key={k} type="button" role="tab" class="tab" aria-selected={tab === k ? 'true' : 'false'} onClick={() => setView({ tab: k, target: '' })}>{t}<span class="count">{rep[k].length}</span></button>)}
             {targets.length > 0 && (
-              <select class="select" aria-label="按客户端筛选" style={{ width: 'auto', marginLeft: 'auto', minHeight: '28px', padding: '2px 8px' }} value={target} onChange={e => setTarget(e.currentTarget.value)}>
+              <select class="select compact" aria-label="按客户端筛选" value={target} onChange={e => setView({ tab, target: e.currentTarget.value })}>
                 <option value="">全部客户端</option>
                 {targets.map(t => <option key={t} value={t}>{titles[t]}</option>)}
               </select>
@@ -36,13 +44,11 @@ function Report({ rep, titles }) {
             <table class="table">
               <thead><tr><th>项目</th><th>客户端</th><th>说明</th></tr></thead>
               <tbody>
-                {shown.slice(0, 300).map((x, i) => (
-                  <tr key={i}><td class="mono">{x.item}</td><td class="nowrap">{titles[x.target]}</td><td class="muted">{x.reason}</td></tr>
-                ))}
+                {rows}
               </tbody>
             </table>
           </div>
-          {shown.length > 300 && <p class="muted small" style={{ padding: '0 14px 12px' }}>其余 {shown.length - 300} 项未显示</p>}
+          <ShowMore {...more} />
         </div>
       )}
       {rep.warn && rep.warn.length > 0 && <Notice kind="warn"><b>解析警告</b><ul class="reasons">{rep.warn.map((w, i) => <li key={i}>{w}</li>)}</ul></Notice>}
@@ -93,7 +99,6 @@ export function Publish() {
               </Section>
             )}
             {d.hints.length > 0 && <Section title="注意事项"><Notice kind="warn"><ul class="reasons">{d.hints.map((h, i) => <li key={i}>{h}</li>)}</ul></Notice></Section>}
-            <Section title="导出报告" note="未能原样转换的内容">{d.report ? <Report rep={d.report} titles={titles} /> : <p class="muted">尚未生成。</p>}</Section>
             <Section title="版本操作">
               <div class="panel">
                 {d.externalCount > 0 && <Row title="更新外部策略组" desc={'重新下载 ' + d.externalCount + ' 个外部策略组的节点列表并重新生成'} end={<Button onClick={() => act('refresh')}>更新</Button>} />}
@@ -103,6 +108,7 @@ export function Publish() {
                   }}>回滚</Button>} />
               </div>
             </Section>
+            <Section title="导出报告" note="未能原样转换的内容">{d.report ? <Report rep={d.report} titles={titles} /> : <div class="panel"><Empty title="尚未生成">生成一次后，未能原样转换的内容会列在这里。</Empty></div>}</Section>
           </>
         );
       }}</Loading>

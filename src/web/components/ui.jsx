@@ -4,12 +4,14 @@ import { setPageHead } from '../lib/page.js';
 import { Icon } from './icons.jsx';
 
 /**
- * 按钮。onClick 返回 Promise 时，执行期间显示加载状态并禁止重复点击。
- * variant：primary、danger、ghost；size：sm。
+ * 按钮。onClick 返回 Promise 时，执行期间显示加载状态并禁止重复点击；操作由别处触发（如表单回车提交）时用 pending 传入执行状态。
+ * 加载时按钮宽度不变：有图标的换成转圈，没有图标的把转圈叠在文字位置上。
+ * variant：primary、soft、danger、ghost；size：sm。
  */
-export function Button({ variant, size, icon, iconOnly, children, onClick, disabled, type = 'button', title, solid, ...rest }) {
-  const [busy, setBusy] = useState(false);
-  const cls = ['btn', variant && 'btn-' + variant, solid && 'btn-solid', size && 'btn-' + size, iconOnly && 'btn-icon', rest.class].filter(Boolean).join(' ');
+export function Button({ variant, size, icon, iconOnly, children, onClick, disabled, pending, type = 'button', title, solid, ...rest }) {
+  const [running, setBusy] = useState(false);
+  const busy = running || !!pending;
+  const cls = ['btn', variant && 'btn-' + variant, solid && 'btn-solid', size && 'btn-' + size, iconOnly && 'btn-icon', busy && !icon && 'btn-covered', rest.class].filter(Boolean).join(' ');
   const click = async e => {
     if (!onClick || busy) return;
     const r = onClick(e);
@@ -89,11 +91,25 @@ export function Empty({ title, children, action }) {
   );
 }
 
+/** 长列表末尾的展开按钮；rest 与 showAll 来自 useRows，没有更多时不显示。 */
+export function ShowMore({ rest, showAll }) {
+  return rest > 0 ? <div class="show-more"><Button size="sm" variant="ghost" onClick={showAll}>显示其余 {rest} 项</Button></div> : null;
+}
+
 export function Notice({ kind = 'info', children }) {
   return (
     <div class={'notice ' + (kind === 'info' ? '' : kind)} role={kind === 'bad' ? 'alert' : undefined}>
       <Icon name={kind === 'info' ? 'info' : 'warn'} />
       <div>{children}</div>
+    </div>
+  );
+}
+
+/** 加载中的占位块；kpis 为真时上方加一行统计格的占位。 */
+export function Skeleton({ kpis }) {
+  return (
+    <div class="skeleton" aria-busy="true" aria-label="正在加载">
+      {kpis && <div class="skeleton-block" />}<div class="skeleton-block tall" />
     </div>
   );
 }
@@ -109,7 +125,7 @@ export function Loading({ res, children }) {
       </div>
     );
   }
-  return <div class="skeleton" aria-busy="true" aria-label="正在加载" />;
+  return <Skeleton kpis />;
 }
 
 /** 页面标题、说明、返回链接与主要操作：显示在顶栏，不占用内容区。 */
@@ -134,24 +150,25 @@ export function Section({ title, note, actions, children }) {
   );
 }
 
-/** 统计卡片：标题、数值（可带单位）、说明与右侧图标。kind 决定图标颜色，noteKind 决定说明颜色；有 href 时整张卡片是链接。 */
+/** 统计格：图标与标题、数值（可带单位）、说明；同一行的几格由 .kpis 拼成一块。kind 决定图标颜色，noteKind 决定说明颜色；有 href 时整格是链接。 */
 export function Kpi({ label, value, unit, note, noteKind, icon, kind, href: to }) {
   const body = (
     <>
-      <div>
-        <div class="kpi-label">{label}</div>
-        <div class="kpi-value">{value}{unit && <small>{unit}</small>}</div>
-        {note && <div class={'kpi-note ' + (noteKind || '')} title={typeof note === 'string' ? note : undefined}>{note}</div>}
-      </div>
-      {icon && <div class={'kpi-icon ' + (kind || '')}><Icon name={icon} size={18} /></div>}
+      <div class={'kpi-label ' + (kind || '')}><Icon name={icon} size={15} />{label}</div>
+      <div class="kpi-value">{value}{unit && <small>{unit}</small>}</div>
+      {note && <div class={'kpi-note ' + (noteKind || '')} title={typeof note === 'string' ? note : undefined}>{note}</div>}
     </>
   );
   return to ? <a class="kpi" href={to}>{body}</a> : <div class="kpi">{body}</div>;
 }
 
-export function Row({ label, title, desc, children, end }) {
+/** 面板中的一行：lead 为行首的标记，label 为左侧固定宽度的名称，title 与 desc 为标题和说明，end 为右侧的操作。 */
+export function Row({ lead, label, title, desc, children, end }) {
+  // 标题下面还有内容时行较高，右侧操作对齐到标题
+  const cls = ['row', label && 'labeled', title && children && 'top'].filter(Boolean).join(' ');
   return (
-    <div class="row">
+    <div class={cls}>
+      {lead}
       {label && <div class="row-label">{label}</div>}
       <div class="row-main">
         {title && <div class="row-title">{title}</div>}

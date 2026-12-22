@@ -21,7 +21,7 @@ function TotpSetup({ pending, onClose }) {
   const begin = async () => { const r = await act('totp-begin', {}, { silent: true, refresh: false }); if (r.ok) setSetup(r.data); else setError(r.message); };
   const confirm = async e => {
     e.preventDefault();
-    const r = await act('totp-confirm', { code }, { silent: false });
+    const r = await act('totp-confirm', { code });
     if (r.ok) onClose(); else setError(r.message);
   };
   return (
@@ -118,14 +118,10 @@ export function Settings() {
       <PageHead title="设置" />
       <Loading res={res}>{d => (
         <>
-          <Section title="订阅">
+          <Section title="订阅与导出">
             <div class="panel">
               <Row title="订阅默认每日自动更新" desc="设为「跟随全局」的订阅每天 1:00 自动更新，Surge 启动时补更到期的订阅；单独开启或关闭的订阅不受影响。机场的订阅链接只在短时间内有效、或要在网站上操作后才生效时，可以关闭，改为在需要时手动更新。"
                 end={<Switch ariaLabel="订阅默认每日自动更新" checked={d.autoUpdateDefault} onChange={v => act('auto-update-default', { enabled: v })} />} />
-            </div>
-          </Section>
-          <Section title="导出">
-            <div class="panel">
               <Row title="导出含私钥的节点" desc="WireGuard 与 SSH 节点的配置包含私钥或登录密码，默认不导出给其他客户端。"
                 end={<Switch ariaLabel="导出含私钥的节点" checked={d.exportSecrets} onChange={v => act('secrets', { enabled: v })} />} />
             </div>

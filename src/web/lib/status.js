@@ -2,7 +2,7 @@
 import { ago } from './format.js';
 
 /** 发布状态（接口中的 publish.state）→ [提示级别, 文案]。 */
-export const PUBLISH_STATE = { ok: ['ok', '已发布'], failing: ['bad', '未通过校验'], busy: ['warn', '正在生成'], none: ['bad', '尚未发布'] };
+export const PUBLISH_STATE = { ok: ['ok', '已发布'], failing: ['bad', '未通过校验'], busy: ['warn', '正在生成'], none: ['warn', '尚未发布'] };
 
 /** 客户端最近一次拉取订阅的描述，有客户端版本时一并写出并注明来源（地址参数或自动识别）；t 为接口中的客户端条目。 */
 export const pullText = t => t.pull
@@ -11,3 +11,9 @@ export const pullText = t => t.pull
 
 /** 订阅的更新方式：最终是否每日自动更新，跟随全局默认时注明；s 为接口中的订阅摘要。 */
 export const autoUpdateText = s => (s.autoUpdate ? '每天 1:00 自动更新' : '手动更新') + (s.autoUpdateSetting == null ? '（跟随全局）' : '');
+
+/** 订阅的状态 → [提示级别, 文案]；s 为接口中的订阅摘要。 */
+export const subState = s => !s.enabled ? ['off', '已停用'] : s.error ? ['bad', '下载失败'] : !s.downloaded ? ['warn', '未下载'] : s.stale ? ['warn', '较久未更新'] : ['ok', '正常'];
+
+/** 节点写入 Surge 的状态说明；p 为接口中的 pipeline。 */
+export const writeText = p => p.error ? '写入失败' : p.skipped ? p.skipped + ' 个 Surge 不支持' : p.written ? '已写入 [Proxy]' : '还没有节点';

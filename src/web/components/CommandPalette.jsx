@@ -5,14 +5,14 @@
 import { Fragment } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { act, get } from '../lib/api.js';
-import { useFocusOnMount } from '../lib/hooks.js';
+import { composing } from '../lib/keys.js';
+import { NAV } from '../lib/nav.js';
 import { navigate } from '../lib/router.js';
 import { copyText } from './data.jsx';
 import { flagged } from '../lib/flags.js';
 import { Icon } from './icons.jsx';
-import { useLayer } from './overlay.jsx';
+import { useModal } from './overlay.jsx';
 
-const PAGES = [['', '总览', 'overview'], ['subscriptions', '机场订阅', 'subs'], ['processing', '节点处理', 'process'], ['clients', '客户端订阅', 'clients'], ['publish', '发布', 'publish'], ['settings', '设置', 'settings']];
 const NODE_LIMIT = 40;
 
 export function CommandPalette({ overview, onClose, onActivity }) {
@@ -20,16 +20,15 @@ export function CommandPalette({ overview, onClose, onActivity }) {
   const [sel, setSel] = useState(0);
   const [nodes, setNodes] = useState([]);
   const list = useRef(null);
-  const input = useRef(null);
-  useLayer(onClose);
-  useFocusOnMount(input);
+  const box = useRef(null);
+  useModal(box, onClose);
   useEffect(() => { get('nodes').then(d => setNodes(d.nodes), () => {}); }, []);
   // 节点的搜索串只在节点列表到达时算一次，不必每输入一个字都重新拼接、转小写
   const nodeKeys = useMemo(() => nodes.map(n => [(n.name + ' ' + n.type).toLowerCase(), n]), [nodes]);
 
   const items = useMemo(() => {
     const run = fn => () => { onClose(); fn(); };
-    const all = PAGES.map(([id, label, icon]) => ({ group: '页面', label, icon, keys: id, run: run(() => navigate(id)) }))
+    const all = NAV.map(([id, label, icon]) => ({ group: '页面', label, icon, keys: id, run: run(() => navigate(id)) }))
       .concat([
         { group: '操作', label: '添加机场订阅', icon: 'plus', run: run(() => navigate('subscriptions', { add: '' })) },
         { group: '操作', label: '更新全部订阅', icon: 'refresh', run: run(() => act('sub-update-all')) },
@@ -57,8 +56,7 @@ export function CommandPalette({ overview, onClose, onActivity }) {
   }, [sel]);
 
   const onKey = e => {
-    // 输入法正在组字时的回车用于上屏（Safari 报 keyCode 229），不执行选中项
-    if (e.isComposing || e.keyCode === 229) return;
+    if (composing(e)) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel(i => Math.min(items.length - 1, i + 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(i => Math.max(0, i - 1)); }
     else if (e.key === 'Enter') { e.preventDefault(); if (items[sel]) items[sel].run(); }
@@ -66,11 +64,11 @@ export function CommandPalette({ overview, onClose, onActivity }) {
 
   let lastGroup = '';
   return (
-    <div class="palette-wrap" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div class="palette" role="dialog" aria-modal="true" aria-label="搜索">
+    <div class="overlay palette-wrap" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="palette" role="dialog" aria-modal="true" aria-label="搜索" ref={box}>
         <div class="palette-input">
           <Icon name="search" />
-          <input ref={input} value={q} placeholder="搜索页面、操作、机场或节点" onInput={e => setQ(e.currentTarget.value)} onKeyDown={onKey}
+          <input value={q} placeholder="搜索页面、操作、机场或节点" onInput={e => setQ(e.currentTarget.value)} onKeyDown={onKey}
             role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[sel] ? 'pi-' + sel : undefined} />
           <kbd>Esc</kbd>
         </div>

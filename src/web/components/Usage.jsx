@@ -43,7 +43,7 @@ export function Usage({ t }) {
   return (
     <div class="usage">
       <div class="usage-row">
-        <span class={'usage-text' + (u.level ? ' tone-' + u.level : '')}>{u.text}</span>
+        <span class={u.level && 'tone-' + u.level}>{u.text}</span>
         <Expiry t={t} />
       </div>
       <Meter u={u} />

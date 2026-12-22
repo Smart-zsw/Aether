@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'preact/hooks';
 import { AUTO_UA, presetName } from '../../subscriptions/ua.js';
 import { act } from '../lib/api.js';
-import { useResource } from '../lib/hooks.js';
-import { ago, dateTime, daysLeft, expiryOf } from '../lib/format.js';
+import { useResource, useRows } from '../lib/hooks.js';
+import { ago, dateTime } from '../lib/format.js';
 import { Usage, usageInfo } from '../components/Usage.jsx';
 import { href, navigate } from '../lib/router.js';
-import { Button, Kpi, LinkButton, Loading, Notice, PageHead, Row, Section, Switch } from '../components/ui.jsx';
-import { Menu, confirmDialog } from '../components/overlay.jsx';
+import { Button, Empty, Kpi, LinkButton, Loading, Notice, PageHead, Row, Section, ShowMore, Switch } from '../components/ui.jsx';
+import { Menu, MenuItem } from '../components/overlay.jsx';
 import { flagged } from '../lib/flags.js';
-import { autoUpdateText } from '../lib/status.js';
+import { autoUpdateText, subState } from '../lib/status.js';
 import { SubForm } from './SubForm.jsx';
+import { removeSub } from './Subscriptions.jsx';
 
 const FORMAT = {
   clash: 'Clash YAML', 'sing-box': 'sing-box JSON', 'surge-profile': 'Surge 写法的完整配置', 'quantumult-x-profile': 'Quantumult X 完整配置',
@@ -37,19 +38,33 @@ function FilterChips({ label, items, value, onChange }) {
   );
 }
 
+const NODE_LIMIT = 200;
+
+const nodeRow = (n, i) => (
+  <tr key={i}>
+    <td>{flagged(n.name)}</td>
+    <td><span class="tag">{n.type}</span></td>
+    <td class="hide-narrow muted nowrap">{n.region ? flagged(n.region) : '—'}</td>
+    <td class="hide-narrow mono muted">{n.server}:{n.port}</td>
+    <td>{n.info ? <span class="small muted">信息条目，不写入</span> : n.surgeSkip ? <span class="small tone-warn">不支持：{n.surgeSkip}</span> : <span class="small muted">支持</span>}</td>
+  </tr>
+);
+
 function NodeTable({ nodes }) {
   const [q, setQ] = useState('');
   const [type, setType] = useState('');
   const [region, setRegion] = useState('');
   const [onlyBad, setOnlyBad] = useState(false);
-  const real = nodes.filter(n => !n.info);
-  const types = useMemo(() => tally(real.map(n => n.type)), [nodes]);
-  const regions = useMemo(() => tally(real.map(n => n.region)), [nodes]);
-  const bad = real.filter(n => n.surgeSkip).length;
+  const { types, regions, bad } = useMemo(() => {
+    const real = nodes.filter(n => !n.info);
+    return { types: tally(real.map(n => n.type)), regions: tally(real.map(n => n.region)), bad: real.filter(n => n.surgeSkip).length };
+  }, [nodes]);
+  const clear = () => { setQ(''); setType(''); setRegion(''); setOnlyBad(false); };
   const list = useMemo(() => {
     const k = q.trim().toLowerCase();
     return nodes.filter(n => (!onlyBad || n.surgeSkip) && (!type || n.type === type) && (!region || n.region === region) && (!k || (n.name + ' ' + n.type + ' ' + n.server).toLowerCase().includes(k)));
   }, [nodes, q, onlyBad, type, region]);
+  const { rows, ...more } = useRows(list, NODE_LIMIT, JSON.stringify([q, onlyBad, type, region]), nodeRow);
   return (
     <div class="panel">
       <div class="table-tools">
@@ -63,23 +78,15 @@ function NodeTable({ nodes }) {
           <FilterChips label="地区" items={regions} value={region} onChange={setRegion} />
         </div>
       )}
-      <div class="table-wrap">
+      {!list.length ? <Empty title="没有符合条件的节点" action={<Button size="sm" onClick={clear}>清除筛选</Button>} /> : <div class="table-wrap">
         <table class="table">
           <thead><tr><th>节点（机场原名）</th><th>协议</th><th class="hide-narrow" title="地区筛选、旗帜与按地区排序依据的识别结果">识别地区</th><th class="hide-narrow">服务器</th><th>Surge</th></tr></thead>
           <tbody>
-            {list.slice(0, 500).map((n, i) => (
-              <tr key={i}>
-                <td>{flagged(n.name)}</td>
-                <td><span class="tag">{n.type}</span></td>
-                <td class="hide-narrow muted nowrap">{n.region ? flagged(n.region) : '—'}</td>
-                <td class="hide-narrow mono muted">{n.server}:{n.port}</td>
-                <td>{n.info ? <span class="small muted">信息条目，不写入</span> : n.surgeSkip ? <span class="small" style={{ color: 'var(--warn)' }}>不支持：{n.surgeSkip}</span> : <span class="small muted">支持</span>}</td>
-              </tr>
-            ))}
+            {rows}
           </tbody>
         </table>
-      </div>
-      {list.length > 500 && <p class="muted small" style={{ padding: '0 14px 12px' }}>仅显示前 500 个，请用搜索缩小范围。</p>}
+      </div>}
+      <ShowMore {...more} />
     </div>
   );
 }
@@ -91,24 +98,16 @@ export function SubscriptionDetail({ id }) {
   return (
     <Loading res={res}>{s => {
       const sample = (s.nodeList.find(n => !n.info) || {}).name;
-      const remove = async () => {
-        if (await confirmDialog({ title: '删除「' + s.name + '」？', text: '该机场写入 Surge 的 ' + s.nodes + ' 个节点会被移除，处理规则一并删除。', confirm: '删除', danger: true })) {
-          const r = await act('sub-remove', { id: s.id });
-          if (r.ok) navigate('subscriptions');
-        }
-      };
+      const [level, state] = subState(s);
+      const usage = usageInfo(s.traffic);
       return (
         <>
           <PageHead back={back} title={s.name} sub={s.url}
             actions={<>
               <Button icon="edit" onClick={() => setEditing(true)}>编辑</Button>
-              <Menu align="right" trigger={(open, toggle) => <Button iconOnly icon="more" title="更多操作" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
-                {close => (
-                  <>
-                    <button type="button" role="menuitem" class="menu-item" onClick={() => { close(); act('sub-enable', { id: s.id, enabled: !s.enabled }); }}>{s.enabled ? '停用订阅' : '启用订阅'}</button>
-                    <button type="button" role="menuitem" class="menu-item danger" onClick={() => { close(); remove(); }}>删除订阅</button>
-                  </>
-                )}
+              <Menu button={{ title: '更多操作' }}>
+                <MenuItem onClick={() => act('sub-enable', { id: s.id, enabled: !s.enabled })}>{s.enabled ? '停用订阅' : '启用订阅'}</MenuItem>
+                <MenuItem danger onClick={async () => { const r = await removeSub(s); if (r && r.ok) navigate('subscriptions'); }}>删除订阅</MenuItem>
               </Menu>
               <Button icon="refresh" variant="primary" disabled={!s.enabled} onClick={() => act('sub-update', { id: s.id })}>立即更新</Button>
             </>} />
@@ -118,19 +117,16 @@ export function SubscriptionDetail({ id }) {
                 <Button size="sm" icon="power" onClick={() => act('sub-enable', { id: s.id, enabled: true })}>启用</Button></div>
             </Notice>
           )}
-          {s.enabled && s.error && <Notice kind="bad">最近一次下载失败：{s.error}。Surge 中保留的是上次成功下载的节点。</Notice>}
+          {s.enabled && s.error && <Notice kind="bad">最近一次下载失败：{s.error}{s.downloaded ? '。Surge 中保留的是上次成功下载的节点' : ''}</Notice>}
           <div class="kpis">
-            <Kpi label="状态" value={!s.enabled ? '已停用' : s.error ? '下载失败' : s.downloaded ? '正常' : '未下载'} icon={s.enabled && s.error ? 'warn' : 'check'}
-              kind={!s.enabled ? '' : s.error ? 'bad' : s.downloaded ? 'ok' : 'warn'} note={autoUpdateText(s)} />
+            <Kpi label="状态" value={state} icon={level === 'bad' ? 'warn' : 'check'} kind={level} note={autoUpdateText(s)} />
             <Kpi label="节点" value={s.nodes} unit="个" icon="nodes" note={s.parseErrorCount ? s.parseErrorCount + ' 行无法识别' : formatName(s.format)} noteKind={s.parseErrorCount ? 'warn' : ''} />
-            <Kpi label="已用流量" value={usageInfo(s.traffic).ratio == null ? '未知' : Math.round(usageInfo(s.traffic).ratio * 100) + '%'} icon="gauge"
-              note={usageInfo(s.traffic).text} kind={usageInfo(s.traffic).level} />
-            <Kpi label="最近成功更新" value={s.at ? ago(s.at) : '—'} icon="clock"  note={s.traffic && expiryOf(s.traffic) ? expiryOf(s.traffic) + (s.traffic.guessed ? '（未识别到到期时间）' : '') : s.at ? dateTime(s.at) : '尚未成功下载'}
-              noteKind={s.traffic && s.traffic.expire && daysLeft(s.traffic.expire) <= 7 ? 'warn' : ''} />
+            <Kpi label="已用流量" value={usage.ratio == null ? '未知' : Math.round(usage.ratio * 100) + '%'} icon="gauge" note={usage.text} kind={usage.level} />
+            <Kpi label="最近成功更新" value={s.at ? ago(s.at) : '—'} icon="clock" note={s.at ? dateTime(s.at) : '尚未成功下载'} />
           </div>
           <Section title="订阅设置">
             <div class="panel">
-              <Row label="流量与到期" end={<a class="small" href="#" onClick={e => { e.preventDefault(); setEditing(true); }}>修改</a>}><Usage t={s.traffic} /></Row>
+              <Row label="流量与到期" end={<Button size="sm" onClick={() => setEditing(true)}>修改</Button>}><Usage t={s.traffic} /></Row>
               <Row label="识别的格式">{formatName(s.format)}</Row>
               <Row label="下载身份">
                 {s.uaPreset === AUTO_UA ? '自动' + (s.uaUsed ? '，最近一次以 ' + presetName(s.uaUsed) + ' 身份成功下载' : '') : presetName(s.uaPreset)}
@@ -145,7 +141,11 @@ export function SubscriptionDetail({ id }) {
                   {s.hosts.on && s.hosts.skipped.map(x => <div key={x.host} class="row-desc tone-warn"><span class="mono">{x.host}</span> 未写入：{x.reason}</div>)}
                 </Row>
               )}
-              <Row label="机场标识" end={<a class="small" href={href('processing')}>格式在全局规则中设置</a>}>{s.tagText ? <b>{s.tagText}</b> : <span class="muted">不加</span>}</Row>
+              <Row label="机场标识" end={<LinkButton size="sm" href={href('processing')}>设置格式</LinkButton>}>{s.tagText ? <b>{s.tagText}</b> : <span class="muted">不加</span>}</Row>
+              <Row label="处理规则" end={<LinkButton size="sm" href={href('processing', 's.' + s.id)}>编辑规则</LinkButton>}>
+                {s.ops ? s.ops + ' 条' : '暂无'}
+                <div class="row-desc">作用于机场原名，在全局规则之前执行。信息条目的筛选在全局规则中设置。</div>
+              </Row>
             </div>
           </Section>
           {s.parseErrors.length > 0 && (
@@ -155,11 +155,8 @@ export function SubscriptionDetail({ id }) {
               </tbody></table></div>
             </Section>
           )}
-          <Section title="处理规则" actions={<LinkButton size="sm" href={href('processing', 's.' + s.id)}>编辑规则</LinkButton>}>
-            <div class="panel"><Row title={s.ops ? s.ops + ' 条规则' : '暂无规则'} desc="规则作用于机场原名，在全局规则之前执行。信息条目的筛选在全局规则中设置。" /></div>
-          </Section>
           <Section title="节点" note="机场返回的原始节点，处理规则执行之前">
-            {s.nodeList.length ? <NodeTable nodes={s.nodeList} /> : <div class="panel"><p class="empty-text" style={{ padding: '24px' }}>尚未成功下载，暂无节点。</p></div>}
+            {s.nodeList.length ? <NodeTable nodes={s.nodeList} /> : <div class="panel"><Empty title="暂无节点">下载成功后，机场返回的节点会列在这里。</Empty></div>}
           </Section>
           {editing && <SubForm sub={Object.assign({}, s, { sample })} autoDefault={s.autoUpdateDefault} onClose={() => setEditing(false)} />}
         </>

@@ -8,10 +8,17 @@ const meta = name => (document.querySelector('meta[name="' + name + '"]') || {})
 export const MODE = meta('aether-mode') || 'local';
 const CSRF = meta('aether-csrf');
 
-let invalidators = new Set();
-/** 数据变化后通知所有已加载的页面数据重新获取。 */
-function invalidate() { invalidators.forEach(f => f()); }
-export function onInvalidate(f) { invalidators.add(f); return () => invalidators.delete(f); }
+let refetch = () => {};
+/** 登记重新获取页面数据的函数（返回 Promise，全部到达后完成）：执行操作后，或离开页面较久再回来时调用。 */
+export function onInvalidate(f) { refetch = f; }
+
+/** 离开页面超过这个时长（毫秒）再回来时，重新获取数据：期间 Surge 可能已自动更新或有客户端拉取过。 */
+const STALE_AFTER = 15000;
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > STALE_AFTER) refetch();
+});
 
 async function request(method, path, body) {
   const headers = { Accept: 'application/json' };
@@ -30,7 +37,7 @@ async function request(method, path, body) {
   }
   const data = await res.json().catch(() => null);
   if (res.status === 403) throw new Error((data && data.error) || '请求来源未通过校验，请刷新页面后重试');
-  if (!res.ok) throw new Error((data && data.error) || '请求失败（HTTP ' + res.status + '）');
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || '请求失败（HTTP ' + res.status + '）'), { status: res.status });
   return data;
 }
 
@@ -38,7 +45,8 @@ export const get = path => request('GET', path);
 export const post = (path, body) => request('POST', path, body || {});
 
 /**
- * 执行一个管理操作并提示结果，之后刷新页面数据（opts.refresh 为 false 时不刷新）。
+ * 执行一个管理操作并提示结果，之后刷新页面数据。opts：silent 为真时成功不提示；refresh 为 false 时不刷新，
+ * 为 'wait' 时等新数据到达后才返回，用于紧接着的下一步操作依赖新数据的场合。
  * 返回接口结果 {ok, message, data}；网络错误时返回 {ok: false, message}。
  */
 export async function act(name, params, opts = {}) {
@@ -49,7 +57,10 @@ export async function act(name, params, opts = {}) {
     r = { ok: false, message: e.message };
   }
   if (!opts.silent || !r.ok) toast(r.message, r.ok ? 'ok' : 'bad');
-  if (opts.refresh !== false) invalidate();
+  if (opts.refresh !== false) {
+    const fresh = refetch();
+    if (opts.refresh === 'wait') await fresh;
+  }
   return r;
 }
 

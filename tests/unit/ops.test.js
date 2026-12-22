@@ -56,8 +56,8 @@ test('一条规则出错只让它自己不生效，后面的规则照常执行',
 test('信息条目：繁体、网址、同服务器的提示，以及可配置的关键词', () => {
   const same = { server: 'a.example.com', port: 37098, password: 'pw' };
   const node = name => normalizeNode(Object.assign({ name, type: 'anytls' }, same));
-  const nodes = [node('剩余流量：188.15 GB'), node('🏠 INFI.pw'), node('若無法更新/使用'), node('請從官網取得最新訂閱'), node('提示'), node('[AnyTLS]🇯🇵 JP 01'), N('🇭🇰 HK 01')];
+  const nodes = [node('剩余流量：188.15 GB'), node('🏠 example.com'), node('若無法更新/使用'), node('請從官網取得最新訂閱'), node('提示'), node('[AnyTLS]🇯🇵 JP 01'), N('🇭🇰 HK 01')];
   assert.deepEqual(names(applyOperators(nodes, [{ type: 'filter.useless' }])), ['[AnyTLS]🇯🇵 JP 01', '🇭🇰 HK 01']);
   assert.deepEqual(names(applyOperators(nodes, [{ type: 'filter.useless', args: { keywords: ['剩余'], website: false, sameServer: false } }])),
-    ['🏠 INFI.pw', '若無法更新/使用', '請從官網取得最新訂閱', '提示', '[AnyTLS]🇯🇵 JP 01', '🇭🇰 HK 01']);
+    ['🏠 example.com', '若無法更新/使用', '請從官網取得最新訂閱', '提示', '[AnyTLS]🇯🇵 JP 01', '🇭🇰 HK 01']);
 });

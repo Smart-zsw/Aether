@@ -22,7 +22,7 @@ export const RULE_DEFS = {
     hint: '去掉机场混在节点里的提示条目：剩余流量、到期时间、官网、请更新订阅等。条目中的流量与到期信息仍会被读取，用于订阅的流量显示。',
     fields: [
       { key: 'keywords', label: '关键词（名称包含任一关键词即视为信息条目，不区分大小写）', kind: 'lines' },
-      { key: 'website', label: '名称本身是网址的条目（如「INFI.pw」）', kind: 'select', options: ON_OFF },
+      { key: 'website', label: '名称本身是网址的条目（如「example.com」）', kind: 'select', options: ON_OFF },
       { key: 'sameServer', label: '与信息条目指向同一服务器、且识别不出地区的条目', kind: 'select', options: ON_OFF },
       { key: 'badServer', label: '服务器地址无效的条目（如 127.0.0.1）', kind: 'select', options: ON_OFF },
     ],

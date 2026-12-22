@@ -104,7 +104,9 @@ https://github.com/Smart-zsw/Aether/releases/latest/download/Aether.sgmodule
 
 **4. 添加机场订阅**：在本机浏览器打开 `http://aether.surge/aether/<admin_key>/`，在「机场订阅」中添加，支持批量添加。节点随即写入 `[Proxy]`。
 
-**5. 设置策略组和规则**：在 Surge 中完成。用 `include-all-proxies=true` 引入节点，再用 `policy-regex-filter` 按名称筛选：
+**5. 设置策略组和规则**：在 Surge 中完成。没有自己的规则时，可以在总览的「开始使用」中一键安装配套的 [surge-rules](https://github.com/Smart-zsw/surge-rules)，由 Surge 自动更新：安装时只勾选 `[Proxy Group]` 与 `[Rule]`，不勾选 `[Proxy]`，否则节点无法写入；切换到新配置后再添加订阅，已经添加过的更新一次。
+
+自己编写时，用 `include-all-proxies=true` 引入节点，再用 `policy-regex-filter` 按名称筛选：
 
 ```ini
 [Proxy Group]

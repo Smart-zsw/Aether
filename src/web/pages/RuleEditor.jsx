@@ -1,15 +1,15 @@
 /**
  * 处理规则编辑抽屉：按规则定义渲染表单，并用尚未保存的内容实时预览处理结果。
  */
-import { useEffect, useMemo, useState } from 'preact/hooks';
-import { RULE_DEFS, argsToForm, formToRule, ruleLabel } from '../../shared/rule-defs.js';
-import { act, post } from '../lib/api.js';
-import { useDebounced } from '../lib/hooks.js';
+import { useMemo, useState } from 'preact/hooks';
+import { RULE_DEFS, argsToForm, formToRule } from '../../shared/rule-defs.js';
+import { act } from '../lib/api.js';
+import { usePreview } from '../lib/hooks.js';
+import { composing } from '../lib/keys.js';
 import { Button, Field } from '../components/ui.jsx';
-import { Drawer } from '../components/overlay.jsx';
+import { Drawer, useGuardedClose } from '../components/overlay.jsx';
 import { Icon } from '../components/icons.jsx';
-import { flagged } from '../lib/flags.js';
-import { TraceList } from '../components/Trace.jsx';
+import { PreviewResult } from '../components/Preview.jsx';
 
 const splitLines = v => String(v || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 
@@ -28,6 +28,7 @@ function ChipsInput({ id, value, onChange, placeholder }) {
       <input id={id} class="chips-input mono" value={draft} placeholder={items.length ? '' : placeholder}
         onInput={e => setDraft(e.currentTarget.value)} onBlur={e => commit(e.currentTarget)}
         onKeyDown={e => {
+          if (composing(e)) return;
           if (e.key === 'Enter') { e.preventDefault(); commit(e.currentTarget); }
           else if (e.key === 'Backspace' && !e.currentTarget.value && items.length) onChange(items.slice(0, -1).join('\n'));
         }} />
@@ -35,12 +36,17 @@ function ChipsInput({ id, value, onChange, placeholder }) {
   );
 }
 
-/** 「查找 => 替换为」的成对列表；值是每行一条「a => b」的文本。 */
+/**
+ * 「查找 => 替换为」的成对列表；值是每行一条「a => b」的文本。输入框的内容单独保存，只在打开时由 value 得出：
+ * 文本会省略还没填写的行和首尾空格，由它反推会改掉正在输入的内容。
+ */
 function PairsInput({ value, onChange }) {
-  const rows = splitLines(value).map(l => { const i = l.indexOf('=>'); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 2).trim()]; });
-  const list = rows.length ? rows : [['', '']];
-  const emit = next => onChange(next.filter(([a]) => a).map(([a, b]) => a + ' => ' + b).join('\n'));
-  const set = (i, k, v) => emit(list.map((r, j) => (j === i ? (k ? [r[0], v] : [v, r[1]]) : r)));
+  const [list, setList] = useState(() => {
+    const rows = splitLines(value).map(l => { const i = l.indexOf('=>'); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 2).trim()]; });
+    return rows.length ? rows : [['', '']];
+  });
+  const update = next => { setList(next); onChange(next.filter(([a]) => a.trim()).map(([a, b]) => a + ' => ' + b).join('\n')); };
+  const set = (i, k, v) => update(list.map((r, j) => (j === i ? (k ? [r[0], v] : [v, r[1]]) : r)));
   return (
     <div class="pairs">
       {list.map(([a, b], i) => (
@@ -48,10 +54,10 @@ function PairsInput({ value, onChange }) {
           <input class="input mono" aria-label={'第 ' + (i + 1) + ' 条：查找（正则）'} placeholder="查找（正则）" value={a} onInput={e => set(i, 0, e.currentTarget.value)} />
           <Icon name="arrowRight" />
           <input class="input mono" aria-label={'第 ' + (i + 1) + ' 条：替换为'} placeholder="替换为（留空即删除）" value={b} onInput={e => set(i, 1, e.currentTarget.value)} />
-          <Button size="sm" variant="ghost" iconOnly icon="trash" title="删除这一条" onClick={() => emit(list.filter((r, j) => j !== i))} />
+          <Button size="sm" variant="ghost" iconOnly icon="trash" title="删除这一条" onClick={() => update(list.length > 1 ? list.filter((r, j) => j !== i) : [['', '']])} />
         </div>
       ))}
-      <div><Button size="sm" icon="plus" onClick={() => onChange((value ? value + '\n' : '') + ' => ')}>添加一条</Button></div>
+      <div><Button size="sm" icon="plus" onClick={() => setList(list.concat([['', '']]))}>添加一条</Button></div>
     </div>
   );
 }
@@ -109,28 +115,6 @@ function Control({ fd: field, value, onChange, choices }) {
   );
 }
 
-export function StepList({ preview, current }) {
-  return (
-    <div class="steps">
-      <div class="step"><span class="step-name">输入</span><span class="step-count">{preview.input} 个节点</span></div>
-      {preview.steps.map(st => <StepRow key={st.index} st={st} current={st.index === current} />)}
-    </div>
-  );
-}
-
-function StepRow({ st, label, current }) {
-  const delta = st.after - st.before;
-  return (
-    <div class={'step' + (current ? ' current' : '')}>
-      <span class="step-name">{label || (st.index + 1) + '. ' + ruleLabel(st.type)}</span>
-      <span class="step-count">{st.before} → {st.after}{delta < 0 ? <span class="delta-down">（{delta}）</span> : null}</span>
-      {st.error ? <div class="step-detail" style={{ color: 'var(--bad)' }}>未生效：{st.error}</div> : null}
-      {st.removedCount ? <div class="step-detail">移除：{flagged(st.removed.slice(0, 8).join('、'))}{st.removedCount > 8 ? ' 等 ' + st.removedCount + ' 个' : ''}</div> : null}
-      {st.renamedCount ? <div class="step-detail">改名 {st.renamedCount} 个，例如 {flagged(st.renamed.slice(0, 3).map(([a, b]) => a + ' → ' + b).join('；'))}</div> : null}
-    </div>
-  );
-}
-
 /** scope：'g' 或 's.<id>'；ops：该范围当前保存的规则；index：编辑的序号，新增时为 null；type：规则类型；choices：见 Control。 */
 export function RuleEditor({ scope, scopeName, ops, index, type, choices, onClose }) {
   const def = RULE_DEFS[type];
@@ -138,21 +122,16 @@ export function RuleEditor({ scope, scopeName, ops, index, type, choices, onClos
   const [form, setForm] = useState(() => argsToForm(type, isNew ? {} : ops[index].args));
   const [orig] = useState(() => (isNew ? undefined : ops[index]));
   const [error, setError] = useState('');
-  const [preview, setPreview] = useState(null);
-  const [previewError, setPreviewError] = useState('');
+  const close = useGuardedClose(form, onClose);
 
   const draft = useMemo(() => {
     try { return { rule: formToRule(type, form) }; } catch (e) { return { error: e.message }; }
   }, [form]);
-  const debounced = useDebounced(draft, 350);
-
-  useEffect(() => {
-    if (debounced.error) return;
-    const list = isNew ? ops.concat(debounced.rule) : ops.map((o, k) => (k === index ? Object.assign({}, debounced.rule, { disabled: false }) : o));
-    let live = true;
-    post('preview', { scope, ops: list }).then(p => { if (live) { setPreview(p); setPreviewError(''); } }, e => { if (live) setPreviewError(e.message); });
-    return () => { live = false; };
-  }, [debounced]);
+  // 填写有误时为 null：不计算，继续显示上一次的预览
+  const list = useMemo(() => (
+    draft.error ? null : isNew ? ops.concat(draft.rule) : ops.map((o, k) => (k === index ? Object.assign({}, draft.rule, { disabled: false }) : o))
+  ), [draft]);
+  const preview = usePreview(scope, list);
 
   const save = async () => {
     if (draft.error) { setError(draft.error); return; }
@@ -162,7 +141,7 @@ export function RuleEditor({ scope, scopeName, ops, index, type, choices, onClos
   };
 
   return (
-    <Drawer title={(isNew ? '添加' : '编辑') + '：' + def.label} onClose={onClose} error={error || ''}
+    <Drawer title={(isNew ? '添加' : '编辑') + '：' + def.label} onClose={close} error={error}
       footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" onClick={save}>{isNew ? '添加规则' : '保存规则'}</Button></>}>
       {def.hint && <p class="muted" style={{ marginTop: 0 }}>{def.hint}</p>}
       {def.fields.length ? (
@@ -173,18 +152,7 @@ export function RuleEditor({ scope, scopeName, ops, index, type, choices, onClos
       {draft.error && <p class="field-error" role="alert" style={{ marginTop: '12px' }}>{draft.error}</p>}
       <section class="section">
         <div class="section-head"><h3 class="section-title">实时预览</h3><span class="section-note">{scopeName}，尚未保存</span></div>
-        <div class="panel panel-pad">
-          {previewError ? <p class="field-error">{previewError}</p>
-            : !preview ? <p class="muted">正在计算…</p>
-            : preview.notDownloaded ? <p class="muted">该订阅尚未成功下载，暂无法预览。</p>
-            : (
-              <>
-                <StepList preview={preview} current={isNew ? ops.length : index} />
-                <h4 class="section-title" style={{ margin: '18px 0 8px' }}>处理前后对照</h4>
-                <TraceList trace={preview.trace} limit={200} />
-              </>
-            )}
-        </div>
+        <PreviewResult preview={preview} current={isNew ? ops.length : index} />
       </section>
     </Drawer>
   );

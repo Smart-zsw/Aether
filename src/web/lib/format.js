@@ -48,4 +48,3 @@ export function expiryOf(t) {
   if (t.longTerm) return '长期有效';
   return '';
 }
-

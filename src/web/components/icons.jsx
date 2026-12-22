@@ -5,17 +5,17 @@
 import { h } from 'preact';
 import {
   LayoutDashboard, Rss, Workflow, MonitorSmartphone, Send, Settings, Plus, RefreshCw, Copy, QrCode, Trash2, GripVertical, Pencil,
-  ChevronLeft, ChevronRight, Check, TriangleAlert, Info, X, Menu, ExternalLink, LogOut, Eye, Download, Search, Sun, Moon, SunMoon,
-  History, ArrowRight, CornerDownRight, Server, Gauge, CalendarClock, Filter, Clock, Network, Ellipsis, Power,
+  ChevronLeft, ChevronRight, Check, TriangleAlert, Info, X, Menu, LogOut, Search, Sun, Moon, SunMoon,
+  History, ArrowRight, Server, Gauge, CalendarClock, Clock, Network, Ellipsis, Power, ArrowUp, ArrowDown,
 } from 'lucide';
 
 const ICONS = {
   overview: LayoutDashboard, subs: Rss, process: Workflow, clients: MonitorSmartphone, publish: Send, settings: Settings,
   plus: Plus, refresh: RefreshCw, copy: Copy, qr: QrCode, trash: Trash2, grip: GripVertical, edit: Pencil,
   chevronLeft: ChevronLeft, chevronRight: ChevronRight, check: Check, warn: TriangleAlert, info: Info, x: X, menu: Menu,
-  external: ExternalLink, logout: LogOut, eye: Eye, download: Download, search: Search, sun: Sun, moon: Moon, auto: SunMoon,
-  activity: History, arrowRight: ArrowRight, corner: CornerDownRight, server: Server, gauge: Gauge, calendar: CalendarClock,
-  filter: Filter, clock: Clock, nodes: Network, more: Ellipsis, power: Power,
+  logout: LogOut, search: Search, sun: Sun, moon: Moon, auto: SunMoon,
+  activity: History, arrowRight: ArrowRight, server: Server, gauge: Gauge, calendar: CalendarClock,
+  clock: Clock, nodes: Network, more: Ellipsis, power: Power, up: ArrowUp, down: ArrowDown,
 };
 
 export function Icon({ name, size = 16, label, stroke = 2 }) {

@@ -9,6 +9,7 @@ import { useResource, useTick } from './lib/hooks.js';
 import { ago } from './lib/format.js';
 import { SURGE_LOGO } from './components/logos.js';
 import { useRoute, href } from './lib/router.js';
+import { NAV } from './lib/nav.js';
 import { THEMES, applyTheme, getTheme, setTheme } from './lib/theme.js';
 import { onPageHead, pageHead } from './lib/page.js';
 import { setupFlagFont } from './lib/flags.js';
@@ -29,14 +30,6 @@ import { Settings } from './pages/Settings.jsx';
 applyTheme(getTheme());
 setupFlagFont();
 
-const NAV = [
-  ['', '总览', 'overview'],
-  ['subscriptions', '机场订阅', 'subs'],
-  ['processing', '节点处理', 'process'],
-  ['clients', '客户端订阅', 'clients'],
-  ['publish', '发布', 'publish'],
-  ['settings', '设置', 'settings'],
-];
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** 侧边栏角标：有待处理事项时显示红色或橙色计数，否则显示中性的数量。 */
@@ -54,7 +47,6 @@ function badgesFrom(ov) {
 
 /** 侧边栏底部的 Surge 状态：版本、运行状态、最近一次写入与发布。 */
 function SurgeStatus({ ov }) {
-  useTick(30000);
   const surge = ov && ov.surge;
   const pub = ov && ov.publish;
   const bad = !!(ov && (ov.pipeline.error || (pub && pub.state === 'failing')));
@@ -125,14 +117,16 @@ function ThemeButton() {
 
 function Topbar({ fallbackTitle, onMenu, onActivity }) {
   const [h, setH] = useState(pageHead);
+  const title = h.title || fallbackTitle;
   useEffect(() => onPageHead(setH), []);
+  useEffect(() => { document.title = title + ' · Aether'; }, [title]);
   return (
     <header class="topbar">
       <Button class="only-narrow" variant="ghost" iconOnly icon="menu" title="打开导航" onClick={onMenu} />
       <div class="topbar-head">
         {h.back && <a class="btn btn-ghost btn-icon" href={h.back.href} title={'返回' + h.back.label} aria-label={'返回' + h.back.label}><Icon name="chevronLeft" /></a>}
         <div class="topbar-titles">
-          <h1 class="topbar-title">{h.title || fallbackTitle}</h1>
+          <h1 class="topbar-title">{title}</h1>
           {h.sub && <p class="topbar-sub">{h.sub}</p>}
         </div>
       </div>
@@ -149,7 +143,7 @@ function Topbar({ fallbackTitle, onMenu, onActivity }) {
 function Page({ route }) {
   const [a, b] = route;
   if (!a) return <Overview />;
-  if (a === 'subscriptions') return b ? <SubscriptionDetail id={b} /> : <Subscriptions />;
+  if (a === 'subscriptions') return b ? <SubscriptionDetail key={b} id={b} /> : <Subscriptions />;
   if (a === 'processing') return <Processing scope={b || 'g'} />;
   if (a === 'clients') return <Clients />;
   if (a === 'publish') return <Publish />;
@@ -160,12 +154,13 @@ function Page({ route }) {
 function App() {
   const route = useRoute();
   const ov = useResource('overview');
+  useTick(30000);
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
   const [activity, setActivity] = useState(false);
   const section = route[0] || '';
   const title = (NAV.find(n => n[0] === section) || NAV[0])[1];
-  useEffect(() => { document.title = title + ' · Aether'; setMenu(false); }, [route.join('/')]);
+  useEffect(() => setMenu(false), [route.join('/')]);
   useEffect(() => {
     const onKey = e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(p => !p); } };
     document.addEventListener('keydown', onKey);

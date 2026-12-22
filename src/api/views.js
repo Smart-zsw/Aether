@@ -60,6 +60,7 @@ function subSummary(s, infoKey, mix) {
   });
 }
 
+/** 需要处理的事项，严重的（bad）在前。 */
 function alerts(subs, pub, ss) {
   const out = [];
   if (pub.stale) out.push({ level: 'bad', text: 'Aether 已更新到 ' + pub.stale + '，但新版本未通过校验，订阅暂时不可用', to: '/publish' });
@@ -77,7 +78,7 @@ function alerts(subs, pub, ss) {
       if (days <= EXPIRE_ALERT_DAYS) out.push({ level: days <= 0 ? 'bad' : 'warn', text: days <= 0 ? '「' + s.name + '」已到期' : '「' + s.name + '」' + days + ' 天后到期', to: '/subscriptions/' + s.id });
     }
   }
-  return out;
+  return out.filter(a => a.level === 'bad').concat(out.filter(a => a.level !== 'bad'));
 }
 
 /** 客户端的显示名称（注册表中的非附属项，按注册表顺序）：{id: 名称}。 */
@@ -162,6 +163,13 @@ export function clientsView(args) {
   return { host: args.host, targets: targetsInfo(args, settings, loadMeta().cur) };
 }
 
+/** 相同的提示合并为一条并注明次数（网址经过省略后可能相同）。 */
+function merged(list) {
+  const m = new Map();
+  for (const x of list) m.set(x, (m.get(x) || 0) + 1);
+  return Array.from(m, ([text, n]) => (n > 1 ? text + '（共 ' + n + ' 处）' : text));
+}
+
 /**
  * 发布页数据。prevOther：上一版本由其他版本的 Aether 生成（这时无法回滚），prevVersion 为生成它的版本号（未记录时为空）。
  * features 为各客户端用到的分级特性：{客户端 id: [{title, since}]}，表中查不到的特性 title 为 key、since 为空（见 features.js 的 titleOf）。
@@ -176,8 +184,8 @@ export function publishView() {
     titles: clientTitles(), forced: !!(cur && cur.forced), counts: cur ? cur.counts : null, features,
     externalCount: cur ? cur.externalCount || 0 : 0, prevAt: meta.prevAt || 0, pendingAt: meta.pendingAt || 0,
     prevOther: !!meta.prevAt && meta.prevVersion !== VERSION, prevVersion: meta.prevVersion || '',
-    hints: [].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.collectWarn) || []),
-    report: (cur && cur.report) || null,
+    hints: merged([].concat(cur && cur.listen ? [cur.listen] : [], (cur && cur.collectWarn) || [])),
+    report: cur && cur.report ? Object.assign({}, cur.report, { warn: merged(cur.report.warn || []) }) : null,
   });
 }
 
@@ -194,14 +202,17 @@ export function settingsView(args, ctx) {
 
 /**
  * 规则所在的范围列表：全局与各订阅。regions 为规则表单中的地区选项 [[代码, 旗帜与名称]]，由 Surge 的脚本环境生成，
- * 地区与名称和识别时所用的一致（见 regions.js），不随浏览器的 Intl 变化。
+ * 地区与名称和识别时所用的一致（见 regions.js），不随浏览器的 Intl 变化。at 为最近一次成功下载的时间，节点更新后页面据此重新计算预览。
  */
 export function scopesView() {
   const st = readSettings();
   return {
     regions: allRegions().map(r => [r.code, r.flag + ' ' + r.label]),
     scopes: [{ id: 'g', name: '全局', ops: st.globalOps || [] }]
-      .concat(loadSubs().map(s => ({ id: 's.' + s.id, name: s.name, ops: s.ops || [], tag: tagOf(s), enabled: s.enabled !== false, downloaded: subSummaryOf(s.id).downloaded }))),
+      .concat(loadSubs().map(s => {
+        const { downloaded, at } = subSummaryOf(s.id);
+        return { id: 's.' + s.id, name: s.name, ops: s.ops || [], tag: tagOf(s), enabled: s.enabled !== false, downloaded, at };
+      })),
   };
 }
 

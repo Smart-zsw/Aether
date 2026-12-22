@@ -5,11 +5,11 @@ import { CopyButton } from './CopyButton.jsx';
 import { Modal } from './overlay.jsx';
 import { Button } from './ui.jsx';
 
-export function QrButton({ title, text, size, hint }) {
+export function QrButton({ title, text, size, variant, hint, iconOnly }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size={size} icon="qr" onClick={() => setOpen(true)}>二维码</Button>
+      <Button size={size} variant={variant} iconOnly={iconOnly} title={iconOnly ? '显示 ' + title + ' 二维码' : undefined} icon="qr" onClick={() => setOpen(true)}>二维码</Button>
       {open && (
         <Modal cls="qr-modal" icon="qr" title={'扫码导入 ' + title} onClose={() => setOpen(false)}>
           <div class="qr-frame"><QrCode text={text} size={208} /></div>

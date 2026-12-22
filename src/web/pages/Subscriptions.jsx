@@ -3,20 +3,17 @@ import { act } from '../lib/api.js';
 import { useResource } from '../lib/hooks.js';
 import { ago, daysLeft, expireText } from '../lib/format.js';
 import { Usage } from '../components/Usage.jsx';
-import { href, replace, useQuery } from '../lib/router.js';
-import { Button, Empty, Kpi, LinkButton, Loading, PageHead, Pill, Section, Switch } from '../components/ui.jsx';
-import { confirmDialog } from '../components/overlay.jsx';
-import { Icon } from '../components/icons.jsx';
+import { href, navigate, replace, useQuery } from '../lib/router.js';
+import { Button, Empty, Kpi, Loading, PageHead, Pill, Section, Switch } from '../components/ui.jsx';
+import { Menu, MenuItem, confirmDialog } from '../components/overlay.jsx';
 import { flagged } from '../lib/flags.js';
-import { autoUpdateText } from '../lib/status.js';
+import { autoUpdateText, subState } from '../lib/status.js';
 import { SubForm } from './SubForm.jsx';
 
-function subStatus(s) {
-  if (!s.enabled) return <Pill kind="off">已停用</Pill>;
-  if (s.error) return <Pill kind="bad">下载失败</Pill>;
-  if (!s.downloaded) return <Pill kind="warn">未下载</Pill>;
-  if (s.stale) return <Pill kind="warn">较久未更新</Pill>;
-  return <Pill kind="ok">正常</Pill>;
+/** 确认后删除订阅；取消时返回 false，否则返回操作结果。 */
+export async function removeSub(s) {
+  return await confirmDialog({ title: '删除「' + s.name + '」？', text: '该机场写入 Surge 的 ' + s.nodes + ' 个节点会被移除，处理规则一并删除。', confirm: '删除', danger: true })
+    && act('sub-remove', { id: s.id });
 }
 
 const TYPE_LIMIT = 2;
@@ -63,12 +60,12 @@ function MixTags({ types, regions }) {
   const rest = items.filter(t => !visible.includes(t));
   return (
     <div class="tags-fit" ref={ref}>
-      <div class="tags one-line">
+      <div class="tags">
         {visible.map(tag)}
         {rest.length > 0 && <span class="tag-region more" title={rest.map(t => t.k + ' ' + t.n).join('，')}>+{rest.length}</span>}
-        {!items.length && <span class="tag-region empty">尚无节点</span>}
+        {!items.length && <span class="muted small">尚无节点</span>}
       </div>
-      <div class="tags one-line tags-measure" aria-hidden="true">
+      <div class="tags tags-measure" aria-hidden="true">
         {shown.map(tag)}
         <span class="tag-region more">+{items.length}</span>
       </div>
@@ -78,10 +75,9 @@ function MixTags({ types, regions }) {
 
 const ratioOf = t => (t && t.total && t.used != null ? Math.min(1, t.used / t.total) : null);
 
+/** 订阅卡片：整张可点击进入详情（由名称链接铺满卡片实现），开关与按钮单独响应。 */
 function SubCard({ s }) {
-  const remove = async () => {
-    if (await confirmDialog({ title: '删除「' + s.name + '」？', text: '该机场写入 Surge 的 ' + s.nodes + ' 个节点会被移除，处理规则一并删除。', confirm: '删除', danger: true })) act('sub-remove', { id: s.id });
-  };
+  const [level, text] = subState(s);
   return (
     <article class={'card' + (s.enabled ? '' : ' off')}>
       <div>
@@ -89,23 +85,25 @@ function SubCard({ s }) {
           <div style={{ minWidth: 0 }}>
             <div class="card-title">
               <a href={href('subscriptions', s.id)}>{s.name}</a>
-              <span class="count-tag">{s.downloaded ? s.nodes + ' 节点' : '未下载'}</span>
-              {s.enabled && (s.error || s.stale || !s.downloaded) ? subStatus(s) : null}
+              <span class="muted small">{s.downloaded ? s.nodes + ' 个节点' : ''}</span>
+              {level === 'warn' || level === 'bad' ? <Pill kind={level}>{text}</Pill> : null}
             </div>
             <div class="card-sub">{s.url}</div>
           </div>
           <Switch ariaLabel={(s.enabled ? '停用' : '启用') + '「' + s.name + '」'} checked={s.enabled} onChange={v => act('sub-enable', { id: s.id, enabled: v })} />
         </div>
         <MixTags types={s.types} regions={s.regions} />
-        {s.enabled && s.error && <p class="card-error">{s.error}，Surge 中保留的是上次成功下载的节点</p>}
+        {s.enabled && s.error && <p class="card-error">{s.error}{s.downloaded ? '，Surge 中保留的是上次成功下载的节点' : ''}</p>}
         <div class="card-traffic"><Usage t={s.traffic} /></div>
       </div>
       <div class="card-foot">
-        <span class="card-foot-meta"><Icon name="refresh" size={13} />{s.at ? ago(s.at) + '更新' : '尚未成功更新'}，{autoUpdateText(s)}</span>
+        <span class="card-foot-meta">{s.at ? ago(s.at) + '更新' : '尚未成功更新'}，{autoUpdateText(s)}</span>
         <div class="card-actions">
           <Button size="sm" icon="refresh" disabled={!s.enabled} onClick={() => act('sub-update', { id: s.id })}>更新</Button>
-          <LinkButton size="sm" href={href('subscriptions', s.id)}>详情</LinkButton>
-          <Button size="sm" variant="ghost" iconOnly icon="trash" title={'删除「' + s.name + '」'} onClick={remove} />
+          <Menu button={{ size: 'sm', variant: 'ghost', title: '「' + s.name + '」的更多操作' }}>
+            <MenuItem onClick={() => navigate('processing', 's.' + s.id)}>处理规则{s.ops ? '（' + s.ops + ' 条）' : ''}</MenuItem>
+            <MenuItem danger onClick={() => removeSub(s)}>删除订阅</MenuItem>
+          </Menu>
         </div>
       </div>
     </article>
