@@ -31,6 +31,17 @@ const QUIET = new Set(['tfo', 'test-url', 'test-timeout', 'interface', 'allow-ot
 
 const allowed = (list, k) => list.some(x => typeof x === 'string' ? x === k : x.test(k));
 
+const TLS_TYPES = new Set(['https', 'socks5-tls', 'h2-connect', 'trojan', 'hysteria2', 'tuic', 'tuic-v5', 'anytls']);
+
+/** 节点改用别名作为地址（见 common.js 的 exportNodes）；SNI 与 WebSocket Host 未写明时取自服务器地址，这里写明原地址。 */
+function viaAlias(p, alias) {
+  const params = p.params.slice(), on = k => bool(getParam(p, k) || '');
+  if ((TLS_TYPES.has(p.type) || on('tls')) && getParam(p, 'sni') === undefined) params.push(['sni', p.server]);
+  const headers = getParam(p, 'ws-headers');
+  if (on('ws') && !/(^|\|)\s*host\s*:/i.test(headers || '')) params.push(['ws-headers', (headers ? headers + '|' : '') + 'Host:' + p.server]);
+  return Object.assign({}, p, { server: alias, params });
+}
+
 /**
  * 一个 Surge 节点（parseProxyLine 的结果，不经节点模型）按能力表 C 改写协议与参数，返回 {out, approx} 或 {skip}。
  * out 为 {type, server, port, params, positional}，其中前置代理仍是 Surge 中的名称，写出时由 proxyLine 换成输出写法。
@@ -88,7 +99,7 @@ export function buildSurgeDialect(C, model, opts = {}) {
   const ID = C.id;
   const rep = model.report;
   const names = namer(C.reserved, undefined, n => model.groups.has(n));
-  const { exported, outs, needGroups } = exportNodes(model, opts, ID, p => dialectProxy(C, model, p));
+  const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, ov, alias) => dialectProxy(C, model, alias ? viaAlias(p, alias) : p));
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, C.builtins, n => exported.has(n) || needGroups.has(n), names.of);
 

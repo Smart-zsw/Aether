@@ -48,9 +48,9 @@ const fix = fixName(',=');
  */
 export function buildQuantumultX(model, opts = {}) {
   const names = namer(RESERVED, fix, n => model.groups.has(n));
-  const { exported, outs, needs, needGroups } = exportNodes(model, opts, ID, (p, override) => {
+  const { exported, outs, needs, needGroups } = exportNodes(model, opts, ID, (p, override, alias) => {
     if (p.params.some(([k]) => k === 'underlying-proxy')) return { skip: '不支持前置代理（链式代理）' };
-    return convertNode(p, override, nodeToQuantumultX);
+    return convertNode(p, override, nodeToQuantumultX, alias);
   });
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, BUILTINS, n => exported.has(n) || needGroups.has(n), names.of);

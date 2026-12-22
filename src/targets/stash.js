@@ -25,7 +25,7 @@ const RESERVED = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-NO-DROP', '
 export function buildStash(model, opts = {}) {
   const rep = model.report;
   const names = namer(RESERVED, fixName(','), n => model.groups.has(n));
-  const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, ov) => convertNode(p, ov, nodeToStash));
+  const { exported, outs, needGroups } = exportNodes(model, opts, ID, (p, ov, alias) => convertNode(p, ov, nodeToStash, alias));
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, CLASH_BUILTINS, n => exported.has(n) || needGroups.has(n), names.of);
 

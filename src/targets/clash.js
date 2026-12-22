@@ -37,7 +37,7 @@ export function buildClash(model, opts = {}) {
   let minCore = baseOf(ID);
   const ctx = { minCore: v => { if (compareVersion(v, minCore) > 0) minCore = v; } };
   const names = namer(RESERVED, fixName(','), n => model.groups.has(n));
-  const { exported, outs, needs, needGroups } = exportNodes(model, opts, ID, (p, ov) => convertNode(p, ov, nodeToClash));
+  const { exported, outs, needs, needGroups } = exportNodes(model, opts, ID, (p, ov, alias) => convertNode(p, ov, nodeToClash, alias));
   claimNames(names, model, exported, needGroups);
   const policy = policyMapper(model, CLASH_BUILTINS, n => exported.has(n) || needGroups.has(n), names.of);
   const proxies = clashProxies(model, exported, outs, names, policy, ID);

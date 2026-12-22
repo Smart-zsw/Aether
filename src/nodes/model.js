@@ -34,7 +34,9 @@ const REQUIRED = {
 };
 
 const OFF_BY_DEFAULT = ['skip-cert-verify', 'tfo', 'fast-open', 'disable-sni', 'reduce-rtt', 'mptcp'];
-const TLS_BASED = new Set(['trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls']);
+const TLS_BASED = new Set(['trojan', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'trusttunnel']);
+/** 协议本身基于 TLS，不需要 tls 字段。 */
+export const isTlsType = type => TLS_BASED.has(type);
 const BOOL_FIELDS = ['udp', 'tfo', 'tls', 'skip-cert-verify', 'disable-sni', 'reduce-rtt', 'fast-open', 'mptcp'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PORTS_RE = /^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$/;
@@ -115,7 +117,7 @@ export function normalizeNode(input, opts = {}) {
   for (const f of BOOL_FIELDS) if (n[f] !== undefined) { const b = toBool(n[f]); if (b === undefined) delete n[f]; else n[f] = b; }
   // 关闭即默认值的开关不保留；这些协议本身基于 TLS，不需要 tls 字段
   for (const f of OFF_BY_DEFAULT) if (n[f] === false) delete n[f];
-  if (TLS_BASED.has(n.type)) delete n.tls;
+  if (isTlsType(n.type)) delete n.tls;
   for (const f of REQUIRED[n.type] || []) if (n[f] === undefined || n[f] === null || n[f] === '') throw new NodeError('缺少必填字段 ' + f);
   if ((n.type === 'vmess' || n.type === 'vless') && !isUuid(n.uuid)) throw new NodeError('UUID 格式无效');
   if (n.type === 'vmess') {

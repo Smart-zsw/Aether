@@ -32,6 +32,19 @@ export function unq(s) {
   return s;
 }
 
+/** 通配匹配：* 为任意长度的字符串，? 为任一字符；双指针贪心，遇到不匹配时只退回最近的 *，不回溯，O(n·m)。 */
+export function wildcard(p, s) {
+  let i = 0, j = 0, star = -1, from = 0;
+  while (j < s.length) {
+    if (i < p.length && (p[i] === '?' || p[i] === s[j])) { i++; j++; }
+    else if (i < p.length && p[i] === '*') { star = i++; from = j; }
+    else if (star >= 0) { i = star + 1; j = ++from; }
+    else return false;
+  }
+  while (p[i] === '*') i++;
+  return i === p.length;
+}
+
 /** 逗号分隔的键值参数：键不区分大小写，重复时默认取最后一项。 */
 export function namedParams(parts, firstWins = false) {
   const out = {};

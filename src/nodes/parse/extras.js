@@ -8,7 +8,7 @@
  * 写进 Surge 配置的每一项都经过 DOMAIN、isIpText 或 SERVER 校验，不会带入逗号、引号或换行。
  */
 import { dnsList, isIpText, parseHostValue, parseKV } from '../../surge/parse.js';
-import { CONTROL_CHAR, namedParams, splitTop } from '../../util/text.js';
+import { CONTROL_CHAR, namedParams, splitTop, wildcard } from '../../util/text.js';
 
 const DOMAIN = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/;
 /** DNS 服务器：IPv4（可带端口）、IPv6（至少含一个冒号，带端口时加方括号）、system，或 https、quic、h3 加密 DNS 地址；不含控制字符。 */
@@ -44,19 +44,6 @@ function entry(host, v) {
   const s = servers(v.servers);
   if (s.length) e.servers = s;
   return e.alias || e.servers ? e : null;
-}
-
-/** 通配匹配：* 为任意长度的字符串，? 为任一字符；双指针贪心，遇到不匹配时只退回最近的 *，不回溯，O(n·m)。 */
-function wildcard(p, s) {
-  let i = 0, j = 0, star = -1, from = 0;
-  while (j < s.length) {
-    if (i < p.length && (p[i] === '?' || p[i] === s[j])) { i++; j++; }
-    else if (i < p.length && p[i] === '*') { star = i++; from = j; }
-    else if (star >= 0) { i = star + 1; j = ++from; }
-    else return false;
-  }
-  while (p[i] === '*') i++;
-  return i === p.length;
 }
 
 /**

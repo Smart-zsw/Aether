@@ -4,10 +4,11 @@
  */
 import { getGP, groupMembers, computeClosure, pruneByUpstream } from '../surge/model.js';
 import { ALIAS_TYPES, LAN_RULESET, builtinName, dnsList, getParam, kvGet, parseKV } from '../surge/parse.js';
-import { bool, compareVersion, hasOwn, hash, isComment, lineSafe, lines, listFew, maskUrl, splitTop, unq } from '../util/text.js';
+import { bool, compareVersion, hasOwn, hash, isComment, lineSafe, lines, listFew, maskUrl, splitTop, unq, wildcard } from '../util/text.js';
 import { parseUri } from '../util/uri.js';
 import { VERSION } from '../version.js';
 import { hexToBase64 } from '../util/base64.js';
+import { isTlsType } from '../nodes/model.js';
 import { surgeProxyToNode } from '../nodes/parse/surge.js';
 import { REASON } from './reason.js';
 import { gateOf, titlesText, topFeature, versionText } from './features.js';
@@ -172,23 +173,51 @@ export function wireguardSections(model, exported, drop = []) {
 }
 
 /**
+ * 节点改用别名作为地址（alias 见 exportNodes）。SNI 与 WebSocket、HTTP 传输的 Host 未写明时取自服务器地址，这里写明原地址，握手内容不变。
+ * 带 TLS 的 SOCKS5 没有 SNI 字段，保持原地址。
+ */
+function nodeViaAlias(node, alias) {
+  const tls = node.tls || isTlsType(node.type);
+  if (node.type === 'socks5' && tls) return node;
+  const n = Object.assign({}, node, { server: alias });
+  const sni = n.type === 'vmess' || n.type === 'vless' ? 'servername' : 'sni';
+  if (tls && !n[sni]) n[sni] = node.server;
+  if (n.network === 'ws' || n.network === 'http') {
+    const key = n.network + '-opts', headers = (n[key] || {}).headers || {};
+    if (!Object.keys(headers).some(k => k.toLowerCase() === 'host')) {
+      n[key] = Object.assign({}, n[key], { headers: Object.assign({}, headers, { Host: n.network === 'ws' ? node.server : [node.server] }) });
+    }
+  }
+  return n;
+}
+
+/**
  * 一个 Surge 节点 → 节点模型 → 客户端节点。订阅写入的节点直接使用保存的节点对象（override），避免经 Surge 写法转换造成的信息损失。
  * toClient(节点模型) 与本函数都返回 {out, approx, needs（用到的分级特性的键，可省略）} 或 {skip}。
+ * alias 不为空时节点改用它作为地址（见 exportNodes）。
  */
-export function convertNode(p, override, toClient) {
+export function convertNode(p, override, toClient, alias) {
   let node = override, approx = [];
   if (!node) {
     const r = surgeProxyToNode(p);
     if (r.skip) return { skip: r.skip };
     node = r.node; approx = r.approx;
   }
-  const x = toClient(node);
+  const x = toClient(alias ? nodeViaAlias(node, alias) : node);
   return x.skip ? x : { out: x.out, approx: approx.concat(x.approx || []), needs: x.needs };
+}
+
+/** 节点服务器域名在 [Host] 中的别名（自上而下第一个匹配的条目），没有或条目不导出（见 hostEntries）时为空。 */
+function serverAlias(model, server) {
+  const host = String(server || '').toLowerCase();
+  const kv = model.host.find(e => !e.key.includes(':') && wildcard(e.key.toLowerCase(), host));
+  return kv && kv.parsed.alias && !(kv.parsed.servers || []).some(isPrivateDns) ? kv.parsed.alias : '';
 }
 
 /**
  * 按客户端能力导出节点：遍历需要导出的节点，先去掉所有客户端都不导出的（见 platformSkip）；内置策略的别名节点
- * 除非 keepAliases 都不作为节点导出（由策略映射处理）；其余交给 convert(p, override)，它返回 {out, approx, needs} 或 {skip}。
+ * 除非 keepAliases 都不作为节点导出（由策略映射处理）；其余交给 convert(p, override, alias)，它返回 {out, approx, needs} 或 {skip}。
+ * alias 为服务器域名在 [Host] 中的别名（没有时为空）：解析节点域名时不跟随别名、或不能为别名指定 DNS 服务器的客户端，用它作为节点地址。
  * 再剔除前置代理（underlying-proxy）不在导出范围内的节点，前置可以成链。
  * 返回 {exported: Set（按 proxyOrder 的顺序）, outs: Map(名称 → out), needs: Map(名称 → 用到的分级特性，只含用到的), needGroups}。
  * target 为报告中的客户端 id。
@@ -203,7 +232,7 @@ export function exportNodes(model, opts, target, convert, keepAliases = false) {
     const override = opts.nodeOverrides && opts.nodeOverrides.get(name);
     if (!override && !keepAliases && aliasOf(model, name)) continue;
     const skip = platformSkip(model, p, opts);
-    const r = skip ? { skip } : convert(p, override);
+    const r = skip ? { skip } : convert(p, override, serverAlias(model, p.server));
     if (r.skip) { rep.nodes.push({ item: name, target, reason: r.skip }); continue; }
     if (r.approx && r.approx.length) rep.approx.push({ item: name, target, reason: r.approx.join('；') });
     exported.add(name); outs.set(name, r.out);
@@ -577,7 +606,10 @@ export function hostEntries(model, target, setKeys) {
   return out;
 }
 
-/** Surge 为带专用 DNS 的别名生成分级写法，Shadowrocket 和 Surfboard 只保留别名。 */
+/**
+ * Surge 写法的 [Host] 段。别名后用 server: 指定 DNS 服务器的条目，Surge 按版本写成新旧两行；Surfboard 与 Shadowrocket 没有这种写法，
+ * 拆成别名与「别名目标 = server:」两行，节点地址已直接写成别名（见 exportNodes）。它们的说明只有单个服务器的写法，取第一个。
+ */
 export function hostSection(model, target, setKeys, used) {
   const out = [];
   const since = target === 'surge' && gateOf(target, 'host-alias-server');
@@ -590,8 +622,10 @@ export function hostSection(model, target, setKeys, used) {
       used.add('host-alias-server');
       out.push(gate(since, '', raw), gate('', since, bare));
     } else {
-      model.report.approx.push({ item: '[Host] ' + kv.key, target, reason: REASON.hostAliasServer });
+      const own = alias + ' = server:' + servers[0];
       out.push(bare);
+      if (!out.includes(own)) out.push(own);
+      if (servers.length > 1) model.report.approx.push({ item: '[Host] ' + kv.key, target, reason: REASON.hostFirstServer });
     }
   }
   return out.length ? ['', '[Host]'].concat(out) : [];

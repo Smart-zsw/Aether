@@ -7,9 +7,12 @@ import { buildModel } from '../../src/surge/model.js';
 import { clashDns } from '../../src/targets/clash-format.js';
 import { fetchSub, saveSubs, syncProxy } from '../../src/subscriptions/index.js';
 import { adminAction } from '../../src/api/actions.js';
+import { buildClash } from '../../src/targets/clash.js';
+import { buildLoon } from '../../src/targets/loon.js';
+import { buildShadowrocket } from '../../src/targets/shadowrocket.js';
+import { buildSurfboard } from '../../src/targets/surfboard.js';
 import { buildSurge } from '../../src/targets/surge.js';
 import { renderFor } from '../../src/targets/gates.js';
-import { REASON } from '../../src/targets/reason.js';
 
 const createSurgeMock = createRequire(import.meta.url)('../support/surge-mock.cjs');
 
@@ -73,14 +76,40 @@ test('关闭订阅的专用解析后不写入，已写入的条目随之删除',
   });
 });
 
-test('Clash：别名写成 hosts，其服务器给别名目标；节点域名另写进 proxy-server-nameserver-policy，列入近似转换', () => {
-  const m = buildModel({ sections: { Host: ALIAS_LINE + '\nnode2.node.example.net = server:https://doh.example.com/dns-query' } });
-  const { dns, hosts } = clashDns(m, false, 'clash');
-  const doh = DOH.split(', ');
-  assert.deepEqual(hosts, { 'node1.node.example.net': 'uid123.abcde.dns.example.org' });
-  assert.deepEqual(dns['nameserver-policy'], { 'uid123.abcde.dns.example.org': doh, 'node2.node.example.net': 'https://doh.example.com/dns-query' });
-  assert.deepEqual(dns['proxy-server-nameserver-policy'], { 'node1.node.example.net': doh, 'uid123.abcde.dns.example.org': doh, 'node2.node.example.net': 'https://doh.example.com/dns-query' });
-  assert.deepEqual(m.report.approx.map(x => [x.item, x.reason]), [['[Host] node1.node.example.net', REASON.hostAliasProxyServer]]);
+const aliasModel = (line, host = ALIAS_LINE) => buildModel({ sections: { Proxy: line, 'Proxy Group': 'P = select, N', Rule: 'FINAL,P', Host: host } });
+const NODE = 'N = trojan, node1.node.example.net, 443, password=p';
+const EDGE = 'uid123.abcde.dns.example.org';
+
+test('Clash：节点地址写成别名，专用 DNS 指定给别名，原域名留作 SNI', () => {
+  const opts = [{}, { nodeOverrides: new Map([['N', parseSubscription('[Proxy]\n' + NODE).nodes[0]]]) }];
+  for (const o of opts) {
+    const text = buildClash(aliasModel(NODE), o).text;
+    const node = JSON.parse(/^  - (\{"name":"N".*)$/m.exec(text)[1]);
+    assert.deepEqual([node.server, node.sni], [EDGE, 'node1.node.example.net']);
+    const dns = JSON.parse(/^dns: (.*)$/m.exec(text)[1]);
+    assert.deepEqual(dns['proxy-server-nameserver-policy'], { [EDGE]: DOH.split(', ') });
+  }
+});
+
+test('节点改用别名时保留原来的 SNI 与 WebSocket Host；只匹配第一个 [Host] 条目', () => {
+  const nodeOf = (line, host) => JSON.parse(/^  - (\{"name":"N".*)$/m.exec(buildClash(aliasModel(line, host)).text)[1]);
+  const ws = nodeOf('N = vmess, node1.node.example.net, 443, username=11111111-2222-3333-4444-555555555555, tls=true, ws=true, sni=cdn.example.com');
+  assert.deepEqual([ws.server, ws.servername, ws['ws-opts'].headers.Host], [EDGE, 'cdn.example.com', 'node1.node.example.net']);
+  // 关闭 SNI 与没有 SNI 字段的节点：客户端不能把别名当作 SNI 发出
+  assert.equal(nodeOf(NODE + ', sni=off').sni, 'node1.node.example.net');
+  assert.equal(nodeOf('N = socks5-tls, node1.node.example.net, 443, u, p').server, 'node1.node.example.net');
+  assert.equal(nodeOf(NODE, 'node1.* = 198.51.100.7\n' + ALIAS_LINE).server, 'node1.node.example.net');
+  assert.equal(nodeOf(NODE, '*.node.example.net = ' + EDGE).server, EDGE);
+});
+
+test('Surfboard 与 Shadowrocket：节点地址写成别名，[Host] 为别名指定 DNS；Surge 与 Loon 保留原域名', () => {
+  for (const build of [buildSurfboard, buildShadowrocket]) {
+    const text = build(aliasModel(NODE)).text;
+    assert.match(text, new RegExp('^N = trojan, ' + EDGE + ', 443,.*sni=node1\\.node\\.example\\.net', 'm'));
+    assert.ok(text.includes('\n' + EDGE + ' = server:' + DOH.split(', ')[0] + '\n'));
+  }
+  assert.match(buildSurge(aliasModel(NODE)).text, /^N = trojan, node1\.node\.example\.net,/m);
+  assert.match(buildLoon(aliasModel(NODE)).text, /^N = Trojan,node1\.node\.example\.net,/m);
 });
 
 test('通配键：不回溯，构造的长键与长域名也很快匹配完', () => {

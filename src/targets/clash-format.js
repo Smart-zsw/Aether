@@ -179,8 +179,7 @@ const h3 = u => /^h3:\/\//i.test(u) ? u.replace(/^h3:/i, 'https:') + '#h3=true' 
  * Stash：features/hosts，别名相当于 CNAME），DNS 映射写成 nameserver-policy；别名后用 server: 指定的服务器作用于别名目标。
  * Surge 的 [Host] 同样作用于节点服务器域名，而 mihomo 与 Stash 解析节点服务器域名时只用 proxy-server-nameserver-policy 与
  * proxy-server-nameserver（wiki：config/dns；Stash：features/dns-server），因此 DNS 映射也写进 proxy-server-nameserver-policy。
- * mihomo 解析节点服务器域名时不跟随 hosts 中的别名，带 server: 的别名另以原域名写进 proxy-server-nameserver-policy，
- * 由同一组服务器直接解析原域名，而不是像 Surge 那样解析别名目标，写进报告的近似转换。
+ * mihomo 解析节点服务器域名时不跟随 hosts 中的别名，这些节点的地址已直接写成别名（见 common.js 的 exportNodes）。
  */
 export function clashDns(model, ipv6, target) {
   const plain = dnsServers(model).filter(x => x.toLowerCase() !== 'system');
@@ -193,7 +192,7 @@ export function clashDns(model, ipv6, target) {
     const v = h.startsWith('*.') ? '+.' + h.slice(2) : h;
     if (!filter.includes(v)) filter.push(v);
   }
-  const policy = {}, proxyPolicy = {}, hosts = {};
+  const policy = {}, hosts = {};
   const one = list => (list.length === 1 ? list[0] : list);
   for (const kv of hostEntries(model, target, false)) {
     let key = kv.key;
@@ -206,20 +205,14 @@ export function clashDns(model, ipv6, target) {
     else if (v.alias) {
       const alias = toAsciiDomain(v.alias);
       hosts[key] = alias;
-      if (servers.length) {
-        policy[alias] = one(servers);
-        proxyPolicy[key] = one(servers);
-        model.report.approx.push({ item: '[Host] ' + kv.key, target, reason: REASON.hostAliasProxyServer });
-      }
+      if (servers.length) policy[alias] = one(servers);
     } else if (servers.length) policy[key] = one(servers);
   }
-  Object.assign(proxyPolicy, policy);
   const dns = {
     enable: true, ipv6, 'enhanced-mode': 'fake-ip', 'fake-ip-range': '198.18.0.1/16', 'fake-ip-filter': filter, 'use-hosts': true,
     'default-nameserver': ipOnly.length ? ipOnly : ['223.5.5.5', '119.29.29.29'], nameserver: nameserver, 'proxy-server-nameserver': nameserver,
   };
-  if (Object.keys(policy).length) dns['nameserver-policy'] = policy;
-  if (Object.keys(proxyPolicy).length) dns['proxy-server-nameserver-policy'] = proxyPolicy;
+  if (Object.keys(policy).length) dns['nameserver-policy'] = dns['proxy-server-nameserver-policy'] = policy;
   return { dns, hosts };
 }
 
