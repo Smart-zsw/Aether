@@ -83,7 +83,7 @@ async function seed() {
   for (const [name, url, extra] of [
     ['Aurora', 'https://aurora.example.com/sub', {}],
     ['Nebula', 'https://nebula.example.net/api/sub', { autoUpdate: false, uaPreset: 'v2rayn' }],
-    ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM', manualTotal: '100' }],
+    ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM', manualTotal: '100', autoUpdate: '30 7,19 * * *' }],
     ['Orbit', 'https://orbit.example.org/surge', {}],
   ]) await action(Object.assign({ do: 'sub-add', name, url }, extra));
   const subs = JSON.parse(env.store['aether.subs']);
@@ -108,7 +108,7 @@ const server = http.createServer((req, res) => {
     const isPublic = !req.url.startsWith('/aether/' + ADMIN);
     const base = isPublic ? 'http://' + HOST + ':8443' : 'http://aether.surge';
     // 公网入口模拟经反向代理到达（带 X-Real-IP）；本机入口模拟本机浏览器直接经 Surge 访问，不带转发头
-    const headers = Object.assign({}, req.headers, { host: isPublic ? HOST + ':8443' : 'aether.surge' }, isPublic ? { 'x-real-ip': '127.0.0.1' } : {});
+    const headers = Object.assign({}, req.headers, { 'User-Agent': req.headers['user-agent'], host: isPublic ? HOST + ':8443' : 'aether.surge' }, isPublic ? { 'x-real-ip': '127.0.0.1' } : {});
     if (headers.origin === 'http://localhost:' + PORT) headers.origin = isPublic ? 'https://' + HOST + ':8443' : 'http://aether.surge';
     const done = await call(base + req.url, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined });
     const r = done && done.response;

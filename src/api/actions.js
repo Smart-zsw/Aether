@@ -8,6 +8,8 @@
 import { loadSettings, readSettings, saveSettings, rotateToken, newPublicSlug } from '../runtime/settings.js';
 import { logEvent, now, randomBytes, randomToken } from '../runtime/env.js';
 import { loadSubs, saveSubs, fetchSub, syncProxy, refreshSubs, subData, dropSubData, refreshSummaries } from '../subscriptions/index.js';
+import { syncSchedules } from '../subscriptions/schedule.js';
+import { cronText, parseCron } from '../shared/cron.js';
 import { CUSTOM_UA, DEFAULT_UA_PRESET, isUaPreset } from '../subscriptions/ua.js';
 import { regenerate, forcePublish, rollback, refreshExternal } from '../export/publish.js';
 import { RULE_DEFS, formToRule, ruleLabel } from '../shared/rule-defs.js';
@@ -26,10 +28,22 @@ function syncResult(r, okText, data) {
   if (r.error) return { ok: false, message: '节点写入配置失败：' + r.error, data };
   if (r.failed && r.failed.length) return { ok: false, message: '以下订阅下载失败，已保留上次的节点：' + r.failed.join('、'), data };
   if (r.hostError) return { ok: false, message: '节点专用解析写入配置失败：' + r.hostError, data };
+  if (r.scheduleError) return { ok: false, message: '已保存，但更新时间写入配置失败：' + r.scheduleError, data };
   return { ok: true, message: okText, data };
 }
 
-/** 校验订阅设置。existing 为正在编辑的订阅（新增时为 null）。autoUpdate 为 true、false，其他值表示跟随全局默认（null）。 */
+/** 订阅增减或设置变化后，同步节点与更新时间。 */
+async function syncSubs() {
+  const r = await syncProxy();
+  r.scheduleError = await syncSchedules();
+  return r;
+}
+
+function readCron(v) {
+  try { return parseCron(v).expr; } catch (e) { return fail('更新时间：' + e.message); }
+}
+
+/** 校验订阅设置。existing 为正在编辑的订阅（新增时为 null）。autoUpdate 为 cron 表达式、false（关闭），其他值表示跟随全局默认（null）。 */
 function readSub(f, existing) {
   const name = str(f.name);
   const url = str(f.url);
@@ -51,7 +65,7 @@ function readSub(f, existing) {
   }
   return {
     name, url, uaPreset, ua: uaPreset === CUSTOM_UA ? ua : '', tag, manual: readManual(f),
-    autoUpdate: typeof f.autoUpdate === 'boolean' ? f.autoUpdate : null, enabled: f.enabled !== false,
+    autoUpdate: f.autoUpdate === false ? false : typeof f.autoUpdate === 'string' ? readCron(f.autoUpdate) : null, enabled: f.enabled !== false,
   };
 }
 
@@ -144,7 +158,7 @@ const ACTIONS = {
     subs.push(s);
     saveSubs(subs);
     const d = await fetchSub(s);
-    const r = await syncProxy();
+    const r = await syncSubs();
     if (d.error) return { ok: false, message: '已添加，但下载失败：' + d.error, data: { id: s.id } };
     return Object.assign(syncResult(r, '已添加，识别到 ' + d.nodes.length + ' 个节点', { id: s.id }), { log: ['订阅', '添加「' + s.name + '」'] });
   },
@@ -158,9 +172,9 @@ const ACTIONS = {
     saveSubs(subs);
     if (refetch) {
       const d = await fetchSub(s);
-      if (d.error) { await syncProxy(); return { ok: false, message: '已保存，但新地址下载失败：' + d.error }; }
+      if (d.error) { await syncSubs(); return { ok: false, message: '已保存，但新地址下载失败：' + d.error }; }
     }
-    return Object.assign(syncResult(await syncProxy(), '已保存'), { log: ['订阅', '「' + s.name + '」的设置已修改'] });
+    return Object.assign(syncResult(await syncSubs(), '已保存'), { log: ['订阅', '「' + s.name + '」的设置已修改'] });
   },
   async 'sub-remove'(args, f) {
     const subs = loadSubs();
@@ -169,7 +183,7 @@ const ACTIONS = {
     const [s] = subs.splice(i, 1);
     saveSubs(subs);
     dropSubData(s.id);
-    return Object.assign(syncResult(await syncProxy(), '已删除「' + s.name + '」'), { log: ['订阅', '删除「' + s.name + '」'] });
+    return Object.assign(syncResult(await syncSubs(), '已删除「' + s.name + '」'), { log: ['订阅', '删除「' + s.name + '」'] });
   },
   async 'sub-enable'(args, f) {
     const subs = loadSubs();
@@ -178,7 +192,7 @@ const ACTIONS = {
     saveSubs(subs);
     if (s.enabled && !subData(s.id).nodes) await fetchSub(s);
     const text = s.enabled ? '已启用「' + s.name + '」' : '已停用「' + s.name + '」';
-    return Object.assign(syncResult(await syncProxy(), text), { log: ['订阅', text] });
+    return Object.assign(syncResult(await syncSubs(), text), { log: ['订阅', text] });
   },
   async 'sub-hosts'(args, f) {
     const subs = loadSubs();
@@ -237,12 +251,14 @@ const ACTIONS = {
     const x = await regenerate(args, 'manual', { full: true, manual: true });
     return { ok: !x.failed, message: (st.exportSecrets ? '已开启' : '已关闭') + '含私钥节点的导出' + regenNote(x) };
   },
+  /** 订阅默认的自动更新：enabled 为是否开启，cron 为更新时间；只改动传入的一项。 */
   async 'auto-update-default'(args, f) {
     const st = loadSettings();
-    st.autoUpdateDefault = f.enabled === true;
+    if (f.enabled !== undefined) st.autoUpdateDefault = f.enabled === true;
+    if (f.cron !== undefined) st.autoUpdateCron = readCron(f.cron);
     saveSettings(st);
-    const text = (st.autoUpdateDefault ? '已开启' : '已关闭') + '订阅默认每日自动更新';
-    return { ok: true, message: text, log: ['订阅', text] };
+    const text = st.autoUpdateDefault ? '订阅默认自动更新：' + cronText(st.autoUpdateCron) : '已关闭订阅默认自动更新';
+    return Object.assign(syncResult({ scheduleError: await syncSchedules() }, text), { log: ['订阅', text] });
   },
   async 'totp-begin'(args) {
     const st = loadSettings();

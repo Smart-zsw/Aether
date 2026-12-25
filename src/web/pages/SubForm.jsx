@@ -4,6 +4,8 @@ import { UA_PRESETS, AUTO_UA, CUSTOM_UA } from '../../subscriptions/ua.js';
 import { act } from '../lib/api.js';
 import { useBusy } from '../lib/hooks.js';
 import { navigate } from '../lib/router.js';
+import { CronInfo, CronInput, cronProblem } from '../components/CronInput.jsx';
+import { cronText } from '../../shared/cron.js';
 import { Button, Field, Row, Segmented, Switch } from '../components/ui.jsx';
 import { toast } from '../lib/toast.js';
 import { Modal, useGuardedClose } from '../components/overlay.jsx';
@@ -36,18 +38,22 @@ function parseBatch(text) {
 
 const PRESET_OPTIONS = [[AUTO_UA, '自动（推荐）']].concat(UA_PRESETS.map(([id, label]) => [id, '固定为 ' + label]), [[CUSTOM_UA, '自定义 User-Agent']]);
 
-/** 每日自动更新的三种设置：跟随全局（null）、开启、关闭。autoDefault 为当前的全局默认。 */
-function AutoUpdatePick({ value, autoDefault, onChange }) {
-  const key = value === true ? 'on' : value === false ? 'off' : 'follow';
+/** 自动更新的三种设置：跟随全局（null）、自定义时间（cron 表达式）、关闭（false）。autoDefault 为接口中的全局默认。 */
+function AutoUpdateRow({ value, autoDefault, onChange }) {
+  const key = value === false ? 'off' : value == null ? 'follow' : 'custom';
+  const desc = key === 'custom' ? <CronInfo id="sf-cron" value={value} offset={autoDefault.offset} brief />
+    : key === 'follow' && autoDefault.on ? cronText(autoDefault.cron) : '只手动更新';
   return (
-    <Segmented label="每天 1:00 自动更新" value={key} onChange={k => onChange(k === 'on' ? true : k === 'off' ? false : null)}
-      options={[['follow', '跟随全局（当前：' + (autoDefault ? '开启' : '关闭') + '）'], ['on', '开启'], ['off', '关闭']]} />
+    <Row title="自动更新" desc={desc}
+      end={<Segmented size="sm" label="自动更新" value={key} onChange={k => k !== key && onChange(k === 'off' ? false : k === 'follow' ? null : autoDefault.cron)}
+        options={[['follow', '跟随全局'], ['custom', '自定义'], ['off', '关闭']]} />}
+      below={key === 'custom' && <CronInput id="sf-cron" value={value} onChange={onChange} />} />
   );
 }
 
 /**
  * sub 为现有订阅（含 sample：一个节点原名，用于前缀示例；autoUpdateSetting 为订阅自身的自动更新设置）；新增时为 null。
- * autoDefault 为设置中的「订阅默认每日自动更新」。
+ * autoDefault 为设置中的「订阅默认自动更新」：{on, cron, offset}。
  */
 export function SubForm({ sub, autoDefault, onClose }) {
   const isNew = !sub;
@@ -86,6 +92,8 @@ export function SubForm({ sub, autoDefault, onClose }) {
   };
 
   const [busy, submit] = useBusy(async () => {
+    const problem = typeof f.autoUpdate === 'string' && cronProblem(f.autoUpdate);
+    if (problem) { setError('更新时间：' + problem); return; }
     if (isNew && mode === 'batch') return submitBatch();
     setError('');
     const r = await act(isNew ? 'sub-add' : 'sub-save', Object.assign({ id: sub && sub.id }, f));
@@ -95,7 +103,7 @@ export function SubForm({ sub, autoDefault, onClose }) {
     } else setError(r.message);
   });
 
-  const autoPick = <div class="sub-auto"><AutoUpdatePick value={f.autoUpdate} autoDefault={autoDefault} onChange={v => set('autoUpdate', v)} /></div>;
+  const autoRow = <AutoUpdateRow value={f.autoUpdate} autoDefault={autoDefault} onChange={v => set('autoUpdate', v)} />;
 
   return (
     <Modal icon={isNew ? 'plus' : 'edit'} title={isNew ? '添加机场订阅' : '编辑「' + sub.name + '」'} onClose={close} error={error}
@@ -112,9 +120,7 @@ export function SubForm({ sub, autoDefault, onClose }) {
               {batchItems.map((it, i) => <Row key={i} title={it.name} desc={<span class="mono">{it.url}</span>} />)}
             </div>
           )}
-          <div class="full panel">
-            <Row title="每天 1:00 自动更新">{autoPick}</Row>
-          </div>
+          <div class="full panel">{autoRow}</div>
         </div>
       ) : (
       <form class="form" onSubmit={e => { e.preventDefault(); submit(); }}>
@@ -154,7 +160,7 @@ export function SubForm({ sub, autoDefault, onClose }) {
               </div>
             </Field>
             <div class="full panel">
-              <Row title="每天 1:00 自动更新" desc="关闭后只在手动点击「更新」时下载；跟随全局时按「设置」中的默认">{autoPick}</Row>
+              {autoRow}
               <Row title="启用" desc="停用后该机场的节点从 Surge 中移除，设置保留" end={<Switch ariaLabel="启用" checked={f.enabled} onChange={v => set('enabled', v)} />} />
             </div>
           </div>

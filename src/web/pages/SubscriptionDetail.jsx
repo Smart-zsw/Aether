@@ -158,7 +158,7 @@ export function SubscriptionDetail({ id }) {
           <Section title="节点" note="机场返回的原始节点，处理规则执行之前">
             {s.nodeList.length ? <NodeTable nodes={s.nodeList} /> : <div class="panel"><Empty title="暂无节点">下载成功后，机场返回的节点会列在这里。</Empty></div>}
           </Section>
-          {editing && <SubForm sub={Object.assign({}, s, { sample })} autoDefault={s.autoUpdateDefault} onClose={() => setEditing(false)} />}
+          {editing && <SubForm sub={Object.assign({}, s, { sample })} autoDefault={s.autoDefault} onClose={() => setEditing(false)} />}
         </>
       );
     }}</Loading>

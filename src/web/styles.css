@@ -177,6 +177,8 @@ kbd { font: 11px var(--font); padding: 1px 6px; border: 1px solid var(--line); b
 .row-desc { max-width: 760px; color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 .row.top { align-items: flex-start; }
 .row-end { display: flex; align-items: center; gap: 8px; flex: none; }
+.row.has-below { flex-wrap: wrap; row-gap: 12px; }
+.row-below { flex: 0 0 100%; }
 
 .list-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px 6px 16px; color: inherit; }
 .list-row b { font-weight: 600; }
@@ -282,6 +284,7 @@ a.list-row:focus-visible, a.kpi:focus-visible { outline-offset: -2px; border-rad
   background: var(--panel); color: var(--ink);
   transition: border-color 0.12s, box-shadow 0.12s;
 }
+.input-sm { min-height: 28px; height: 28px; padding: 0 10px; font-size: 12px; }
 .input::placeholder, .textarea::placeholder, .chips-input::placeholder { color: var(--faint); opacity: 1; }
 .input:hover, .select:hover, .textarea:hover { border-color: var(--line-strong); }
 .input:focus, .select:focus, .textarea:focus, .chips:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
@@ -307,6 +310,8 @@ a.list-row:focus-visible, a.kpi:focus-visible { outline-offset: -2px; border-rad
 
 .segmented { display: inline-flex; max-width: 100%; padding: 3px; border-radius: var(--r-ctl); background: var(--hover); }
 .segmented button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.segmented-sm { padding: 2px; }
+.segmented-sm button { height: 24px; padding: 0 9px; }
 .segmented button:hover { color: var(--ink); }
 .segmented button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(20, 24, 38, 0.14); }
 
@@ -428,8 +433,7 @@ a.flow-node:hover { border-color: var(--accent); text-decoration: none; }
 
 .prefix-example { margin-top: 2px; padding: 7px 11px; border-radius: var(--r-ctl); background: var(--bg); font-size: 12px; }
 .form-mode { margin-bottom: 18px; }
-.sub-auto { margin-top: 8px; }
-.sub-auto .segmented { flex-wrap: wrap; }
+.row-end .cron-input { width: 132px; }
 .batch-preview { max-height: 220px; overflow-y: auto; }
 .batch-preview .row { min-height: 40px; padding: 6px 14px; }
 .disclosure > summary { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; padding: 4px 8px 4px 4px; margin-left: -4px; border-radius: var(--r-sm); font-weight: 500; list-style: none; cursor: pointer; }
@@ -539,7 +543,7 @@ a.flow-node:hover { border-color: var(--accent); text-decoration: none; }
 
 .public-entry { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .path-edit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.path-edit .input { width: 220px; min-height: 28px; height: 28px; padding: 0 10px; font-size: 12px; }
+.path-edit .input { width: 220px; }
 .path-affix { color: var(--faint); font: 12px var(--mono); }
 .totp { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: start; }
 .totp-qr { padding: 10px; background: #fff; border-radius: 10px; border: 1px solid var(--line); }
@@ -673,6 +677,10 @@ dialog.dialog.wide { width: min(560px, calc(100vw - 32px)); }
   .kpi { padding: 12px 14px 13px; }
   .kpi-value { font-size: 19px; }
   .row { padding: 12px 16px; }
+  .row.wrap-end { flex-wrap: wrap; row-gap: 8px; }
+  .row.wrap-end .row-main, .row.wrap-end .row-end { flex: 1 0 100%; }
+  .row-end .cron-input { flex: 1; min-width: 0; }
+  .segmented-sm button { padding: 0 7px; }
   .row.labeled { flex-wrap: wrap; gap: 6px 12px; }
   .row-label { flex-basis: 100%; }
   .panel-pad, .card { padding-left: 16px; padding-right: 16px; }
@@ -700,8 +708,6 @@ dialog.dialog.wide { width: min(560px, calc(100vw - 32px)); }
   .sheet-foot { padding: 12px 16px; }
   .toasts { left: 14px; right: 14px; bottom: 14px; align-items: stretch; }
   .toast { max-width: none; }
-  /* iOS 在输入框字号小于 16px 时会自动放大页面 */
-  .input, .select, .textarea, .chips-input, .palette-input input { font-size: 16px; }
 }
 @media (hover: none) {
   .side-search kbd { display: none; }

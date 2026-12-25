@@ -4,6 +4,7 @@
 import { K, api, hdr, httpGet, now, pool, sread, swrite } from '../runtime/env.js';
 import { getGP } from '../surge/model.js';
 import { parseGroupLine, parseRule, parseRulesetText } from '../surge/parse.js';
+import { isScheduleLine } from '../subscriptions/schedule.js';
 import { hash, isComment, lines, maskUrl, unq } from '../util/text.js';
 import { fmtTime } from '../util/time.js';
 
@@ -16,6 +17,9 @@ function surgeReason(r) {
   return typeof why === 'string' && why.trim() ? '：' + why.trim() : '';
 }
 
+/** [Script] 段中参与导出的内容。Aether 写入的订阅更新任务只在本机执行，不提供给其他设备，修改更新时间也不需要重新生成。 */
+const exportedScripts = text => lines(text).filter(ln => !isScheduleLine(ln)).join('\n').trimEnd();
+
 /** 轻量签名：各段版本、外部资源更新时间、策略组解析结果。任何一项变化都需要重新生成。 */
 export async function lightSig() {
   const r = await Promise.all([api('GET', '/v1/profiles/sections'), api('GET', '/v1/external_resources'), api('GET', '/v1/policy_groups')]);
@@ -23,11 +27,17 @@ export async function lightSig() {
   if (!secs || !Array.isArray(secs.sections)) throw new Error('Surge 无法读取当前配置' + surgeReason(secs) + '，请检查配置文件');
   if (!pg || typeof pg !== 'object') throw new Error('Surge 无法提供策略组信息' + surgeReason(pg));
   const defs = ((res && res.defines) || []).filter(d => d.type !== 'script');
-  // 只读段（例如由 #!include 引入）没有 revision，用内容哈希判断是否变化
-  const ro = secs.sections.filter(s => s.revision == null && s.exists !== false && NEED_SECTIONS.test(s.section));
-  const roHash = {};
-  await Promise.all(ro.map(s => api('GET', '/v1/profiles/section', { name: s.section }).then(x => { roHash[s.section] = hash((x && x.content) || ''); })));
-  const sp = secs.sections.map(s => [s.section, s.revision, s.lines, s.exists, roHash[s.section] || ''].join('|')).join('\n');
+  // 只读段（例如由 #!include 引入）没有 revision，用内容哈希判断是否变化；[Script] 只看参与导出的内容，没有内容时等同于没有这一段
+  const signed = await Promise.all(secs.sections.map(async s => {
+    const script = s.section === 'Script';
+    if (s.exists === false || !(script || (s.revision == null && NEED_SECTIONS.test(s.section)))) return script ? '' : [s.section, s.revision, s.lines, s.exists].join('|');
+    const x = await api('GET', '/v1/profiles/section', { name: s.section });
+    const text = (x && x.content) || '';
+    if (!script) return s.section + '|' + hash(text);
+    const kept = exportedScripts(text);
+    return kept && 'Script|' + hash(kept);
+  }));
+  const sp = signed.filter(Boolean).join('\n');
   const rp = defs.map(d => d.path + '|' + (d.updatedAt || 0) + '|' + (d.ready ? 1 : 0)).sort().join('\n');
   // Surge 每次返回的策略组与成员字段的顺序都不同，按组名排序并只取有意义的字段；lineHash 随成员的定义变化
   const gp = JSON.stringify(Object.keys(pg).sort().map(n => [n, Array.isArray(pg[n]) ? pg[n].map(m => [m.name, m.isGroup, m.lineHash]) : null]));
@@ -72,6 +82,7 @@ export async function collect(ls, opts = {}) {
     if (!r || typeof r.content !== 'string') throw new Error('读取配置段 [' + s.section + '] 失败');
     sections[s.section] = r.content.replace(/^\s*\[[^\]\n]+\]\s*\n/, '');
   });
+  if (sections.Script) sections.Script = exportedScripts(sections.Script);
   const defByPath = {};
   ls.defs.forEach(d => { defByPath[d.path] = d; });
   let incomplete = false;

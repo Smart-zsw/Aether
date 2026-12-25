@@ -3,7 +3,7 @@
  *
  * 订阅：{id, name, url, uaPreset, ua, tag, manual, autoUpdate, useHosts, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
  * tag 为机场标识（未设置时使用名称，空字符串表示不加），供全局规则「添加机场标识」使用。
- * autoUpdate 为 true（开启）、false（关闭）或 null（跟随设置中的全局默认 autoUpdateDefault），最终结果见 isAutoUpdate。
+ * autoUpdate 为 cron 表达式（单独设置的更新时间）、false（关闭）或 null（跟随设置中的全局默认），最终结果见 cronOf。
  * useHosts 为 false 时不写入订阅附带的节点专用解析（见 usesHosts）。
  * 每个订阅最近一次成功下载并解析出的节点（处理前）保存在 K.subData + id，处理规则修改后无需重新下载即可重算；
  * 同处保存的还有 infoLines（[Panel] 中订阅信息类面板的文字）与 hosts（节点专用解析），见 nodes/parse/extras.js。
@@ -30,7 +30,6 @@ import { isComment, lines } from '../util/text.js';
 
 import { presetName, uaCandidates } from './ua.js';
 
-export const REFRESH_INTERVAL = 20 * 3600;
 const RETRY_DELAY_MS = 2000;
 
 export function loadSubs() { return sread(K.subs) || []; }
@@ -134,19 +133,13 @@ export function initDefaults() {
   saveSettings(st);
   return true;
 }
-/** 订阅的自动更新设置是否跟随全局默认（未单独开启或关闭）。 */
-export const followsDefault = s => s.autoUpdate !== true && s.autoUpdate !== false;
 
-/**
- * 是否参与自动更新（每天 1:00 与引擎启动时补更）：订阅单独开启或关闭时按订阅，否则按设置中的全局默认 autoUpdateDefault。
- * 不参与的订阅只在管理页手动更新。
- */
-export function isAutoUpdate(s) {
-  return followsDefault(s) ? readSettings().autoUpdateDefault : s.autoUpdate;
+/** 订阅的自动更新时间（cron 表达式）：订阅单独设置时按订阅，否则按全局默认；不自动更新、只在管理页手动更新的为空。 */
+export function cronOf(s) {
+  if (s.autoUpdate != null) return s.autoUpdate || '';
+  const st = readSettings();
+  return st.autoUpdateDefault ? st.autoUpdateCron : '';
 }
-/** 是否有已启用的订阅参与自动更新。 */
-export const hasAutoUpdate = () => loadSubs().some(s => s.enabled !== false && isAutoUpdate(s));
-export const isDue = s => now() - (subSummaryOf(s.id).at || 0) >= REFRESH_INTERVAL;
 
 /** 写入本机 [Proxy] 的生成选项：按本机 Surge 的平台与版本（surgeInfo），由 features.js 判断可用的分级特性。 */
 export function surgeProduceOpts() {
@@ -267,11 +260,12 @@ export function runPipeline(subs = loadSubs(), settings = readSettings(), opts =
 /**
  * 同步一段配置。entryOf 的 id 用于识别受管行，key 用于避免与用户条目冲突。
  * 写入前暂存新旧 id，超时后仍能认出已写入的行。即使正文没变，也要更新索引后再清空待写名单。
+ * 先读配置段，再由 build 读取订阅数据：之后有别的任务写入这一段时，revision 对不上会被拒绝，不会用旧数据覆盖。
  */
 async function writeManaged(config, build) {
-  const { section, entryOf, owned, indexKey, pendingKey } = config;
-  const cur = await api('GET', '/v1/profiles/section', { name: section });
-  if (!cur || typeof cur.content !== 'string') throw new Error('读取 [' + section + '] 段失败');
+  const { section, entryOf, indexKey, pendingKey } = config;
+  const cur = await readSection(section);
+  const owned = new Set(config.owned());
   const taken = new Set(), kept = [];
   for (const ln of lines(cur.content)) {
     const e = isComment(ln) ? null : entryOf(ln);
@@ -279,21 +273,42 @@ async function writeManaged(config, build) {
     if (e) taken.add(e.key);
     kept.push(ln);
   }
-  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
   const { ids, add, index = ids } = build(taken);
-  const content = kept.concat(add).join('\n');
-  const changed = content.trim() !== cur.content.trim() && await writeSection(config, cur, content, ids);
+  const content = appendLines(kept, add);
+  let changed = false;
+  if (content.trim() !== cur.content.trim()) {
+    if (swrite(pendingKey, [...new Set([...owned, ...ids])]) === false) throw new Error('保存 [' + section + '] 待写名单失败');
+    changed = await postSection(section, cur, content);
+  }
   if (swriteIfChanged(indexKey, index) === false) throw new Error('保存 [' + section + '] 受管条目索引失败');
   if (swrite(pendingKey, null) === false) throw new Error('清除 [' + section + '] 待写名单失败');
   return changed;
 }
 
-async function writeSection({ section, pendingKey, owned }, cur, content, ids) {
+/** 读取配置中的一段：{content, revision, editable}。 */
+export async function readSection(section) {
+  const cur = await api('GET', '/v1/profiles/section', { name: section });
+  if (!cur || typeof cur.content !== 'string') throw new Error('读取 [' + section + '] 段失败');
+  return cur;
+}
+
+/** 在保留的行之后接上 Aether 的行，去掉中间的空行。 */
+export const appendLines = (kept, add) => [kept.join('\n').trimEnd(), ...add].filter(Boolean).join('\n');
+
+/** 替换配置中的一段，cur 为读到的原内容；返回内容是否有变化。读取之后这一段又被改过时，抛出的错误带 conflict。 */
+export async function postSection(section, cur, content) {
   if (cur.editable === false) throw new Error('[' + section + '] 段不可编辑（来自 #!include 或托管配置）');
-  if (swrite(pendingKey, [...new Set([...owned, ...ids])]) === false) throw new Error('保存 [' + section + '] 待写名单失败');
   const w = await api('POST', '/v1/profiles/section', { name: section, content, revision: cur.revision });
-  if (!w || w.error) throw new Error('写入 [' + section + '] 段失败：' + ((w && w.error) || '无响应'));
-  return !!w.changed;
+  if (w && !w.error) return !!w.changed;
+  const latest = await api('GET', '/v1/profiles/section', { name: section });
+  throw Object.assign(new Error('写入 [' + section + '] 段失败：' + ((w && w.error) || '无响应')), { conflict: !!latest && latest.revision !== cur.revision });
+}
+
+/** 执行「读取配置段、计算、写入」；写入时发现配置已被别的任务改过，就用最新的内容重来，最多 3 次。 */
+export async function retryOnConflict(fn) {
+  for (let left = 2; ; left--) {
+    try { return await fn(); } catch (e) { if (!e.conflict || !left) throw e; }
+  }
 }
 
 function proxyEntry(ln) {
@@ -310,52 +325,60 @@ function hostEntry(ln) {
 /** 是否写入订阅附带的节点专用解析（订阅的 useHosts，未设置时为开启）。 */
 export const usesHosts = s => s.useHosts !== false;
 
+const ownedProxies = () => managedIndex().map(m => m.name).concat(sread(K.managedNames) || []);
+const ownedHosts = () => hostIndex().concat(sread(K.hostNames) || []);
+
+/** 更新保存的同步状态（K.subState）中的若干项。 */
+export const saveSyncState = o => swriteIfChanged(K.subState, Object.assign(sread(K.subState) || {}, o));
+
 /** 先写入节点，再按写入结果同步专用解析。解析写入失败只返回 hostError，不撤销节点。 */
 export async function syncProxy() {
-  const ss = sread(K.subState) || {};
+  if (!loadSubs().length && !ownedProxies().length && !ownedHosts().length) return {};
   try {
-    const subs = loadSubs();
-    const owned = new Set(managedIndex().map(m => m.name).concat(sread(K.managedNames) || []));
-    if (!subs.length && !owned.size && !hostIndex().length && !sread(K.hostNames)) return { changed: false, count: 0 };
-    const opts = surgeProduceOpts();
-    const result = runPipeline(subs, readSettings(), opts);
-    const managed = [];
-    const changed = await writeManaged({
-      section: 'Proxy', entryOf: proxyEntry, owned, indexKey: K.managedIndex, pendingKey: K.managedNames,
-    }, taken => {
-      const add = [];
-      for (const item of result.lines) {
-        let { node, line } = item;
-        if (taken.has(node.name)) {
-          let i = 2, name;
-          do { name = node.name + ' ' + i++; } while (taken.has(name));
-          node = { ...node, name };
-          line = nodeToSurge(node, opts).out;
-        }
-        taken.add(node.name);
-        managed.push({ name: node.name, node, sub: item.sub });
-        add.push(line);
-      }
-      return { ids: managed.map(m => m.name), add, index: managed.map(indexRow) };
-    });
-    if (swriteIfChanged(K.managed, managed) === false) logEvent('warn', '订阅', '节点记录保存失败（可能超出 Surge 持久化存储的大小限制），导出给其他客户端时这些节点会按 Surge 写法转换');
-    Object.assign(ss, { at: now(), error: null, count: managed.length, skipped: result.skipped.slice(0, 100) });
-    if (changed) logEvent('info', '订阅', '节点已写入 Surge 配置：' + managed.length + ' 个');
-    await syncHosts(result.hosts, managed, opts.features, ss);
-    return { changed, count: managed.length, skipped: result.skipped, hostError: ss.hostError };
+    return await retryOnConflict(syncNodes);
   } catch (e) {
-    ss.error = String((e && e.message) || e);
-    logEvent('error', '订阅', '节点写入 Surge 配置失败：' + ss.error);
-    return { error: ss.error };
-  } finally {
-    swrite(K.subState, ss);
+    const error = String((e && e.message) || e);
+    saveSyncState({ error });
+    logEvent('error', '订阅', '节点写入 Surge 配置失败：' + error);
+    return { error };
   }
 }
 
-/** 只取本订阅最终写入 [Proxy] 的服务器域名。同名时用户条目优先，其次按订阅顺序。 */
-async function syncHosts(hosts, managed, features, ss) {
-  Object.assign(ss, { hostWritten: {}, hostSkipped: {}, hostError: '' });
-  const owned = new Set(hostIndex().concat(sread(K.hostNames) || []));
+async function syncNodes() {
+  const opts = surgeProduceOpts();
+  const managed = [];
+  let result;
+  const changed = await writeManaged({
+    section: 'Proxy', entryOf: proxyEntry, owned: ownedProxies, indexKey: K.managedIndex, pendingKey: K.managedNames,
+  }, taken => {
+    result = runPipeline(loadSubs(), readSettings(), opts);
+    const add = [];
+    for (const item of result.lines) {
+      let { node, line } = item;
+      if (taken.has(node.name)) {
+        let i = 2, name;
+        do { name = node.name + ' ' + i++; } while (taken.has(name));
+        node = { ...node, name };
+        line = nodeToSurge(node, opts).out;
+      }
+      taken.add(node.name);
+      managed.push({ name: node.name, node, sub: item.sub });
+      add.push(line);
+    }
+    return { ids: managed.map(m => m.name), add, index: managed.map(indexRow) };
+  });
+  if (swriteIfChanged(K.managed, managed) === false) logEvent('warn', '订阅', '节点记录保存失败（可能超出 Surge 持久化存储的大小限制），导出给其他客户端时这些节点会按 Surge 写法转换');
+  if (changed) logEvent('info', '订阅', '节点已写入 Surge 配置：' + managed.length + ' 个');
+  const hosts = await syncHosts(result.hosts, managed, opts.features);
+  saveSyncState(Object.assign({ at: now(), error: null, count: managed.length, skipped: result.skipped.slice(0, 100) }, hosts));
+  return { hostError: hosts.hostError };
+}
+
+/**
+ * 只取本订阅最终写入 [Proxy] 的服务器域名。同名时用户条目优先，其次按订阅顺序。
+ * 返回 {hostWritten, hostSkipped, hostError}；写入冲突照常抛出，由 syncProxy 连同节点一起重来。
+ */
+async function syncHosts(hosts, managed, features) {
   const rows = [];
   if (hosts.length) {
     const servers = new Set(managed.map(m => m.sub + '\n' + String(m.node.server || '').toLowerCase()));
@@ -363,12 +386,12 @@ async function syncHosts(hosts, managed, features, ss) {
       for (const e of entries) if (servers.has(sub.id + '\n' + e.host)) rows.push([sub, e]);
     }
   }
-  if (!rows.length && !owned.size) return;
+  if (!rows.length && !ownedHosts().length) return { hostWritten: {}, hostSkipped: {}, hostError: '' };
   const written = {}, skipped = {}, add = [];
   const note = (map, id, x) => { (map[id] = map[id] || []).push(x); };
   try {
     const changed = await writeManaged({
-      section: 'Host', entryOf: hostEntry, owned, indexKey: K.hostIndex, pendingKey: K.hostNames,
+      section: 'Host', entryOf: hostEntry, owned: ownedHosts, indexKey: K.hostIndex, pendingKey: K.hostNames,
     }, taken => {
       const by = new Map();
       for (const [sub, e] of rows) {
@@ -385,11 +408,13 @@ async function syncHosts(hosts, managed, features, ss) {
       }
       return { ids: add, add };
     });
-    Object.assign(ss, { hostWritten: written, hostSkipped: skipped });
     if (changed) logEvent('info', '订阅', '节点专用解析已写入 Surge 配置：' + add.length + ' 条');
+    return { hostWritten: written, hostSkipped: skipped, hostError: '' };
   } catch (e) {
-    ss.hostError = String((e && e.message) || e);
-    logEvent('error', '订阅', '节点专用解析写入 Surge 配置失败：' + ss.hostError);
+    if (e && e.conflict) throw e;
+    const hostError = String((e && e.message) || e);
+    logEvent('error', '订阅', '节点专用解析写入 Surge 配置失败：' + hostError);
+    return { hostWritten: {}, hostSkipped: {}, hostError };
   }
 }
 

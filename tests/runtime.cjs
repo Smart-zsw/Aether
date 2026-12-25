@@ -150,19 +150,16 @@
       ok(!r.ok && env.httpGets.length === 2 && /Nebula \| /.test(env.sections.Proxy), '连接失败时只重试一次、不换身份，并保留上次的节点：' + env.httpGets.length);
       env.resources[AIRPORT] = airport;
 
-      // 关闭自动更新后，定时任务与启动补更都不下载；开启后启动时补更已到期的订阅
-      const stale = () => { const m = JSON.parse(env.store['aether.sub.' + id + '.summary']); m.at -= 30 * 3600; env.store['aether.sub.' + id + '.summary'] = JSON.stringify(m); };
+      // 错过更新时间不补：启动时不下载；关闭自动更新后定时任务也不下载
+      const pulled = () => env.httpGets.some(o => o.url === AIRPORT);
+      const summary = 'aether.sub.' + id + '.summary';
+      env.store[summary] = JSON.stringify(Object.assign(JSON.parse(env.store[summary]), { at: 1 }));
+      env.httpGets = [];
+      await env.asEvent('engine-started');
+      ok(!pulled(), '启动时不补更');
       await save({ uaPreset: 'auto', autoUpdate: false });
-      env.httpGets = [];
       await env.asCron();
-      stale();
-      await env.asEvent('engine-started');
-      ok(!env.httpGets.some(o => o.url === AIRPORT) && /Nebula \| /.test(env.sections.Proxy), '关闭自动更新后定时任务与启动补更都不下载，已写入的节点保留');
-      await save({ uaPreset: 'auto', autoUpdate: true });
-      stale();
-      env.httpGets = [];
-      await env.asEvent('engine-started');
-      ok(env.httpGets.some(o => o.url === AIRPORT), '开启自动更新后，启动时补更已到期的订阅');
+      ok(!pulled() && /Nebula \| /.test(env.sections.Proxy), '关闭自动更新后定时任务不下载，已写入的节点保留');
 
       // 没有订阅参与自动更新时，定时任务只在配置有变化时重新生成；规则集下载失败时配置没变也重试；正常完成不写 Surge 的最近事件
       await save({ uaPreset: 'auto', autoUpdate: false });
@@ -176,12 +173,10 @@
       await env.asCron();
       ok(state().lastRunAt === 1 && !env.httpGets.length, '没有变化时定时任务不下载、不重新生成');
       env.sections.Rule = 'DOMAIN,cron.example.com,DIRECT\n' + rules0;
-      env.revision++;
       await env.asCron();
       ok(cur().body.clash.includes('cron.example.com') && !book.length, '配置有变化时定时任务重新生成，不写最近事件');
       const flaky = 'https://rules.example.com/flaky.list';
       env.sections.Rule = 'RULE-SET,' + flaky + ',DIRECT\n' + rules0;
-      env.revision++;
       await env.asCron();
       ok(!cur().body.clash.includes('flaky.example.com') && state().retryAt > state().lastRunAt, '规则集下载失败时记下重试时间');
       env.resources[flaky] = 'DOMAIN,flaky.example.com';
@@ -195,22 +190,70 @@
       ok(/"client-fingerprint":"safari"/.test(cur().body.clash), '只有其他客户端用到的节点参数变化时也重新生成');
       G.$surge.logbook = logbook0;
       env.sections.Rule = rules0;
-      env.revision++;
       await env.asEvent('profile-reloaded');
 
-      // 跟随全局：全局默认关闭后跟随全局的订阅不补更，单独开启的不受影响
-      await act('auto-update-default', { enabled: false });
+      // 自定义时间写入 [Script]，用户自己的脚本不受影响；到点只更新使用这个时间的订阅
+      const user = env.sections.Script;
+      const tasks = () => String(env.sections.Script).split('\n').filter(A.isScheduleLine);
+      const second = 'https://second.example.com/sub';
+      env.resources[second] = airport;
+      const id2 = (await act('sub-add', { name: 'Second', url: second, autoUpdate: '0 20 * * *' })).data.id;
+      await save({ uaPreset: 'auto', autoUpdate: ' 30 7,19 * * * ' });
+      ok(tasks().length === 2 && env.sections.Script.startsWith(user.trimEnd()) && !env.sections.Script.includes(ADMIN), '每个不同的时间写入一条任务，用户的脚本保留，不含管理密钥');
+      env.httpGets = [];
+      await env.asLine(tasks().find(l => l.includes('30 7,19')));
+      ok(pulled() && !env.httpGets.some(o => o.url === second), '到点只更新使用这个时间的订阅');
+      env.httpGets = [];
+      await env.asCron();
+      ok(!pulled(), '模块的定时任务不更新自定义时间的订阅');
+      await env.asEvent('profile-reloaded');
+      const exported = cur().body, idle = () => A.regenerate(A.parseArgs(ARGS), 'profile-reloaded');
+      await save({ uaPreset: 'auto', autoUpdate: '45 7 * * *' });
+      eq([tasks().some(l => l.includes('45 7')), await idle()], [true, { skipped: 'unchanged' }], '只改更新时间时不重新生成');
+      env.sections.Script += '\nmine = type=cron,cronexp="0 3 * * *",script-path=https://example.com/mine.js';
+      ok(!(await idle()).skipped, '用户的脚本变化时照常重新生成');
+      ok(user.trim() && !/Aether 订阅更新/.test(JSON.stringify(exported)), '导出的配置不含本机的更新任务');
+
+      // 切换到没有任务的配置后补写，内容一致时不再写入；段只读时说明原因，设置照常保存
+      env.sections.Script = user;
+      await env.asEvent('profile-reloaded');
+      const rev = env.revision;
+      await env.asEvent('profile-reloaded');
+      ok(tasks().length === 2 && env.revision === rev, '切换配置后补写更新任务，内容一致时不重复写入');
+      const api0 = G.$httpAPI;
+      G.$httpAPI = (m, p, body, cb) => api0(m, p, body, r => cb(p === '/v1/profiles/section' && m === 'GET' && body.name === 'Script' ? Object.assign(r, { editable: false }) : r));
+      const ro = await act('sub-save', { id: id2, name: 'Second', tagMode: 'default', enabled: true, autoUpdate: '0 21 * * *' });
+      G.$httpAPI = api0;
+      ok(!ro.ok && /已保存/.test(ro.message) && /不可编辑/.test(ro.message) && subs()[1].autoUpdate === '0 21 * * *', '[Script] 只读时说明原因，设置已保存');
+      ok((await api('overview')).data.alerts.some(a => /更新时间写入/.test(a.text)), '总览提示更新时间没有写入');
+
+      // 同时到点的两个任务：写入 [Proxy] 时配置已被另一个任务改过，用最新的内容重来，两边的改动都保留
+      env.resources[AIRPORT] = Object.assign({}, airport, { body: airportYaml.replace('香港 02', '香港 03') });
+      let raced = false;
+      G.$httpAPI = (m, p, body, cb) => {
+        if (!raced && m === 'POST' && body.name === 'Proxy') { raced = true; env.sections.Proxy = 'RACE = http, race.example.com, 80\n' + env.sections.Proxy; }
+        return api0(m, p, body, cb);
+      };
+      const up = await act('sub-update', { id });
+      G.$httpAPI = api0;
+      ok(raced && up.ok && /^RACE = /m.test(env.sections.Proxy) && /香港 03/.test(env.sections.Proxy), '写入冲突时用最新的配置重来');
+      env.sections.Proxy = env.sections.Proxy.replace(/^RACE = .*\n/m, '');
+      env.resources[AIRPORT] = airport;
+      await act('sub-update', { id });
+
+      // 跟随全局的订阅使用全局时间；停用、删除与改回默认时间后移除任务，[Script] 恢复原样
       await save({ uaPreset: 'auto', autoUpdate: null });
-      stale();
-      env.httpGets = [];
-      await env.asEvent('engine-started');
-      ok(!env.httpGets.some(o => o.url === AIRPORT) && subs()[0].autoUpdate === null, '全局默认关闭后，跟随全局的订阅启动时不补更');
-      await save({ uaPreset: 'auto', autoUpdate: true });
-      stale();
-      env.httpGets = [];
-      await env.asEvent('engine-started');
-      ok(env.httpGets.some(o => o.url === AIRPORT), '单独开启自动更新的订阅不受全局默认影响');
-      await act('auto-update-default', { enabled: true });
+      await act('auto-update-default', { enabled: true, cron: '15 6 * * *' });
+      ok(tasks().length === 2 && tasks().some(l => l.includes('"15 6 * * *"')), '跟随全局的订阅使用全局时间');
+      const bad = await act('auto-update-default', { enabled: true, cron: '0 25 * * *' });
+      ok(!bad.ok && JSON.parse(env.store['aether.settings']).autoUpdateCron === '15 6 * * *', '写法有误的时间不保存');
+      await act('sub-enable', { id: id2, enabled: false });
+      ok(tasks().length === 1, '停用订阅后移除它的任务');
+      await act('auto-update-default', { enabled: false });
+      eq(env.sections.Script.trim(), user.trim(), '全局关闭后移除任务，用户的脚本不变');
+      await act('sub-remove', { id: id2 });
+      await act('auto-update-default', { enabled: true, cron: A.DEFAULT_CRON });
+      ok(!tasks().length, '默认时间由模块执行，不写入配置');
     },
     async () => {
       // 规则的作用范围与顺序：各订阅的规则作用于机场原名，全局规则作用于加标识后的名称
@@ -416,7 +459,7 @@
       const G = globalThis, api0 = G.$httpAPI, post0 = G.$notification.post;
       let reads = 0;
       const notes = [];
-      G.$httpAPI = (method, path, body, cb) => { if (path === '/v1/profiles/section' && method === 'GET') reads++; return api0(method, path, body, cb); };
+      G.$httpAPI = (method, path, body, cb) => { if (path === '/v1/profiles/section' && method === 'GET' && body.name === 'Rule') reads++; return api0(method, path, body, cb); };
       G.$notification.post = (title, sub, body) => notes.push(sub + '：' + body);
       const old = cur();
       Object.assign(old, { version: '0.0.1', hash: '0' });

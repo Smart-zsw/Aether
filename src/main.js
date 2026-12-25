@@ -1,15 +1,18 @@
 /**
  * 入口：按脚本类型分派。
  *   http-request：订阅与管理页（本机入口与公网入口）的应答
- *   cron（每天 1:00）：更新开启自动更新的订阅，然后重新导出；没有这样的订阅时与事件一样按需重新导出
- *   event：engine-started 时补更其中已到期的订阅；engine-started 与 profile-reloaded 都按需重新导出
+ *   cron（模块中的，每天 1:00）：更新使用默认时间的订阅，然后重新导出；没有这样的订阅时与事件一样按需重新导出
+ *   cron（配置 [Script] 中由 Aether 写入的，参数带 update）：更新使用这个时间的订阅
+ *   event（engine-started 与 profile-reloaded）：核对配置中的更新时间，按需重新导出
  */
 import { ADMIN_HOST, K, hdr, notify, randomToken, sread, swrite } from './runtime/env.js';
 import { adminUrl, moduleOutdated, parseArgs } from './runtime/args.js';
 import { VERSION } from './version.js';
 import { ensureToken, publicAdminPath } from './runtime/settings.js';
 import { regenerate } from './export/publish.js';
-import { refreshSubs, hasAutoUpdate, isAutoUpdate, isDue, initDefaults } from './subscriptions/index.js';
+import { cronOf, initDefaults, loadSubs, refreshSubs } from './subscriptions/index.js';
+import { syncSchedules } from './subscriptions/schedule.js';
+import { DEFAULT_CRON } from './shared/cron.js';
 import { parseUrl, respond, serveSub } from './http/serve.js';
 import { serveAdmin, serveManage } from './http/admin.js';
 import * as testing from './testing.js';
@@ -54,6 +57,24 @@ function remindModule(args) {
   notify('Aether 模块需要更新', '', '在 Surge 的「模块」中更新 Aether，之后脚本会继续自动更新', adminUrl(args, ADMIN_HOST));
 }
 
+/**
+ * 定时任务与事件。定时任务更新使用它的时间的订阅（手动运行脚本时更新全部自动更新的订阅）：配置中的任务之后按需重新导出，
+ * 模块的任务完整地重新导出；没有这样的订阅时，前者直接结束，后者与事件一样按需重新导出。
+ */
+async function run(args, why) {
+  const cron = args.update || (why === 'cron' ? DEFAULT_CRON : '');
+  let full = false;
+  if (cron || why === 'manually') {
+    const pick = s => (cron ? cronOf(s) === cron : !!cronOf(s));
+    const due = !cron || loadSubs().some(s => s.enabled !== false && pick(s));
+    if (due) await refreshSubs(pick);
+    else if (args.update) return;
+    full = due && !args.update;
+  } else await syncSchedules();
+  const r = await regenerate(args, args.update ? 'sub-update' : why, { full });
+  console.log('Aether：' + JSON.stringify(r));
+}
+
 export async function main() {
   const args = parseArgs(typeof $argument === 'string' ? $argument : '');
   ensureToken(args);
@@ -65,18 +86,14 @@ export async function main() {
       respond(500, '内部错误，请查看 Surge 脚本日志', { 'Content-Type': 'text/plain; charset=utf-8' });
     });
   }
-  remindAdminKey(args);
-  remindModule(args);
+  // 配置中的定时任务不带模块参数，不检查管理密钥与模块版本
+  if (!args.update) {
+    remindAdminKey(args);
+    remindModule(args);
+  }
   const why = type === 'event' ? ((typeof $event !== 'undefined' && $event && $event.name) || 'event') : (type || 'manual');
   try {
-    const daily = why === 'manually' || (why === 'cron' && hasAutoUpdate());
-    if (daily) {
-      await refreshSubs(isAutoUpdate);
-    } else if (why === 'engine-started') {
-      await refreshSubs(s => isAutoUpdate(s) && isDue(s));
-    }
-    const r = await regenerate(args, why, daily ? { full: true } : {});
-    console.log('Aether：' + JSON.stringify(r));
+    await run(args, why);
   } catch (e) {
     console.log('Aether 出错：' + ((e && e.stack) || e));
   }

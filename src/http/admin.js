@@ -18,7 +18,7 @@ import { readSettings } from '../runtime/settings.js';
 import { handleApi } from '../api/index.js';
 import { parseForm } from '../util/form.js';
 import { LOCK_WINDOW, attemptLogin, cookieValue, currentSession, destroySession, sessionCookie } from '../auth/session.js';
-import { esc, loginPage } from './login.js';
+import { esc, loginPage, viewport } from './login.js';
 import { VERSION } from '../version.js';
 import { FAIL_WINDOW, clientIp, isBlocked, publicOrigin, recordFail, respond, viaProxy } from './serve.js';
 
@@ -70,8 +70,8 @@ const json = (status, data, secure) => respond(status, JSON.stringify(data), sec
 const methodOf = req => String(req.method || 'GET').toUpperCase();
 const isJson = req => /^application\/json\s*(;|$)/i.test(String(hdr(req.headers, 'content-type') || ''));
 
-function shell(entry) {
-  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+function shell(req, entry) {
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' + viewport(hdr(req.headers, 'user-agent')) +
     '<meta name="color-scheme" content="light dark"><title>Aether</title>' +
     '<meta name="aether-mode" content="' + entry.mode + '"><meta name="aether-version" content="' + VERSION + '"><meta name="aether-csrf" content="' + esc(entry.session ? entry.session.csrf : '') + '">' +
     '<link rel="icon" href="' + ICON + '"><link rel="stylesheet" href="' + CSS + '"><script src="' + JS + '" defer></script></head>' +
@@ -120,7 +120,7 @@ export async function serveAdmin(args, req, u) {
   }
   if (rest !== '') return text(404, 'Not Found');
   if (method !== 'GET' && method !== 'HEAD') return text(405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
-  return respond(200, method === 'HEAD' ? '' : shell(entry), securityHeaders(false));
+  return respond(200, method === 'HEAD' ? '' : shell(req, entry), securityHeaders(false));
 }
 
 /** 跨站请求检查：Origin 必须是入口自身（expected）；浏览器提供 Sec-Fetch-Site 时必须为 same-origin。 */
@@ -130,8 +130,8 @@ function sameOrigin(req, expected) {
   return origin === expected && (!site || site === 'same-origin');
 }
 
-function loginResponse(status, error, extra) {
-  const body = loginPage({ cssHref: CSS, iconHref: ICON, error, needCode: !!readSettings().totpSecret });
+function loginResponse(req, status, error, extra) {
+  const body = loginPage({ ua: hdr(req.headers, 'user-agent'), cssHref: CSS, iconHref: ICON, error, needCode: !!readSettings().totpSecret });
   return respond(status, body, Object.assign(securityHeaders(true), extra || {}));
 }
 
@@ -150,7 +150,7 @@ export async function serveManage(args, req, u, base) {
 
   if (rest === 'login') {
     if (method === 'POST') {
-      if (!sameOrigin(req, publicOrigin(args))) return loginResponse(403, originHint(req, args));
+      if (!sameOrigin(req, publicOrigin(args))) return loginResponse(req, 403, originHint(req, args));
       const r = attemptLogin(args, parseForm(req.body), ip, ua);
       if (r.token) {
         if (session) destroySession(session.id);
@@ -163,11 +163,11 @@ export async function serveManage(args, req, u, base) {
         notify('Aether 登录已锁定', text, ua);
         logEvent('error', '安全', '登录' + text);
       } else if (!r.locked) logEvent('warn', '安全', '公网入口登录失败：' + ip);
-      return loginResponse(r.locked ? 429 : 401, r.error, r.locked ? { 'Retry-After': String(LOCK_WINDOW) } : null);
+      return loginResponse(req, r.locked ? 429 : 401, r.error, r.locked ? { 'Retry-After': String(LOCK_WINDOW) } : null);
     }
     if (method !== 'GET' && method !== 'HEAD') return text(405, 'Method Not Allowed', { Allow: 'GET, HEAD, POST' });
     if (session) return respond(303, '', { Location: base });
-    return loginResponse(200, '');
+    return loginResponse(req, 200, '');
   }
 
   const clear = cookieValue(req) && !session ? { 'Set-Cookie': sessionCookie('') } : {};
@@ -185,5 +185,5 @@ export async function serveManage(args, req, u, base) {
   if (rest !== '') return text(404, 'Not Found');
   if (method !== 'GET' && method !== 'HEAD') return text(405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
   if (!session) return respond(303, '', Object.assign({ Location: base + 'login' }, clear));
-  return respond(200, method === 'HEAD' ? '' : shell(entry), securityHeaders(true));
+  return respond(200, method === 'HEAD' ? '' : shell(req, entry), securityHeaders(true));
 }

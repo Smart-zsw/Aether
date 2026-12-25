@@ -146,11 +146,11 @@ export function Subscriptions() {
           </>
         ) : (
           <div class="panel">
-            <Empty title="还没有机场订阅" action={add}>{'添加机场提供的订阅地址，Aether 会下载并识别其中的节点，加上前缀写入 Surge' + (d.autoUpdateDefault ? '，并每天自动更新。' : '。')}</Empty>
+            <Empty title="还没有机场订阅" action={add}>{'添加机场提供的订阅地址，Aether 会下载并识别其中的节点，加上前缀写入 Surge' + (d.autoDefault.on ? '，并定时自动更新。' : '。')}</Empty>
           </div>
         );
       }}</Loading>
-      {adding && <SubForm sub={null} autoDefault={res.data ? res.data.autoUpdateDefault : true} onClose={() => setAdding(false)} />}
+      {adding && res.data && <SubForm sub={null} autoDefault={res.data.autoDefault} onClose={() => setAdding(false)} />}
     </>
   );
 }

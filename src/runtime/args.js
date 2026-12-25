@@ -1,5 +1,6 @@
 /**
  * 模块参数：host=…&port=…&admin=…（由 Surge 模块参数界面填写），以及模块文件自带的 module（模块结构版本）。
+ * 配置 [Script] 中由 Aether 写入的定时任务只带 update（更新时间，见 subscriptions/schedule.js）。
  * 其余配置（订阅、令牌、导出选项）在管理页设置，保存在持久化存储中。
  */
 import { MODULE_REV } from '../version.js';
@@ -25,6 +26,7 @@ export function parseArgs(s) {
     admin: /^[A-Za-z0-9]{16,}$/.test(o.admin || '') ? o.admin : '',
     badAdmin: !!(o.admin && !/^[A-Za-z0-9]{16,}$/.test(o.admin)),
     module: parseInt(o.module, 10) || 0,
+    update: o.update || '',
   };
 }
 

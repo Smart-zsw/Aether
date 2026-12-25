@@ -58,9 +58,9 @@ export function Switch({ checked, onChange, label, ariaLabel, disabled, describe
 }
 
 /** 分段选择。options = [[值, 文字], …]。 */
-export function Segmented({ value, options, onChange, label }) {
+export function Segmented({ value, options, onChange, label, size }) {
   return (
-    <div class="segmented" role="group" aria-label={label}>
+    <div class={'segmented' + (size ? ' segmented-' + size : '')} role="group" aria-label={label}>
       {options.map(([v, t]) => <button type="button" key={v} aria-pressed={value === v ? 'true' : 'false'} onClick={() => onChange(v)}>{t}</button>)}
     </div>
   );
@@ -162,10 +162,13 @@ export function Kpi({ label, value, unit, note, noteKind, icon, kind, href: to }
   return to ? <a class="kpi" href={to}>{body}</a> : <div class="kpi">{body}</div>;
 }
 
-/** 面板中的一行：lead 为行首的标记，label 为左侧固定宽度的名称，title 与 desc 为标题和说明，end 为右侧的操作。 */
-export function Row({ lead, label, title, desc, children, end }) {
+/**
+ * 面板中的一行：lead 为行首的标记，label 为左侧固定宽度的名称，title 与 desc 为标题和说明，end 为右侧的操作，
+ * below 为占满整行宽度的下方内容；wrap 为真时窄屏上操作换到下一行。
+ */
+export function Row({ lead, label, title, desc, children, end, below, wrap }) {
   // 标题下面还有内容时行较高，右侧操作对齐到标题
-  const cls = ['row', label && 'labeled', title && children && 'top'].filter(Boolean).join(' ');
+  const cls = ['row', label && 'labeled', title && children && 'top', below && 'has-below', wrap && 'wrap-end'].filter(Boolean).join(' ');
   return (
     <div class={cls}>
       {lead}
@@ -176,6 +179,7 @@ export function Row({ lead, label, title, desc, children, end }) {
         {children}
       </div>
       {end && <div class="row-end">{end}</div>}
+      {below && <div class="row-below">{below}</div>}
     </div>
   );
 }

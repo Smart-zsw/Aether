@@ -1,6 +1,6 @@
 import { MODE, act } from '../lib/api.js';
 import { useResource } from '../lib/hooks.js';
-import { ago } from '../lib/format.js';
+import { ago, runAt, until } from '../lib/format.js';
 import { PUBLISH_STATE, subState, writeText } from '../lib/status.js';
 import { Usage } from '../components/Usage.jsx';
 import { href } from '../lib/router.js';
@@ -11,10 +11,11 @@ import { QrButton } from '../components/QrModal.jsx';
 import { Icon } from '../components/icons.jsx';
 import { CLIENT_LOGO } from '../components/logos.js';
 
-/** 下一次每日更新距现在的描述。时间点由服务端按 Surge 所在设备的时区算好（at 为 Unix 秒）。 */
-function nextDaily(at) {
-  const h = Math.round((at * 1000 - Date.now()) / 3600000);
-  return h < 1 ? '1 小时内' : h + ' 小时后';
+/** 最近的一次自动更新；next 为接口中的 nextUpdate，没有自动更新的订阅时为 null。 */
+function NextUpdate({ next, offset }) {
+  if (!next) return <Kpi label="下次自动更新" value="未开启" icon="calendar" note="没有开启自动更新的订阅" />;
+  const [day, time] = runAt(next.at, offset);
+  return <Kpi label="下次自动更新" value={time} unit={day} icon="calendar" note={next.count + ' 个订阅，' + until(next.at)} />;
 }
 
 function SubHealth({ s }) {
@@ -101,8 +102,7 @@ export function Overview() {
                 note={writeText(d.pipeline)} noteKind={d.pipeline.error ? 'bad' : ''} />
               <Kpi label="客户端配置" value={pubText} icon="publish" kind={pubKind === 'ok' ? 'ok' : pubKind} href={href('publish')}
                 note={d.publish.at ? ago(d.publish.at) + '发布' : '尚未发布'} noteKind={pubKind === 'ok' ? '' : pubKind} />
-              {d.autoUpdating ? <Kpi label="下次自动更新" value="1:00" unit="每天" icon="calendar" note={nextDaily(d.nextDailyAt)} />
-                : <Kpi label="下次自动更新" value="未开启" icon="calendar" note="没有开启自动更新的订阅" />}
+              <NextUpdate next={d.nextUpdate} offset={d.autoDefault.offset} />
             </div>
             <section class="panel">
               <FlowDiagram data={d} />
@@ -110,7 +110,7 @@ export function Overview() {
             <div class="two-col">
               <Section title="机场订阅" note="流量用量与到期时间" actions={<a class="small" href={href('subscriptions')}>管理订阅</a>}>
                 {d.subs.length ? <div class="panel">{d.subs.map(s => <SubHealth key={s.id} s={s} />)}</div>
-                  : <div class="panel"><Empty title="还没有机场订阅" action={<LinkButton variant="primary" icon="plus" href={href('subscriptions', { add: '' })}>添加订阅</LinkButton>}>{'添加后，节点会加上前缀写入 Surge' + (d.autoUpdateDefault ? '，并每天自动更新。' : '。')}</Empty></div>}
+                  : <div class="panel"><Empty title="还没有机场订阅" action={<LinkButton variant="primary" icon="plus" href={href('subscriptions', { add: '' })}>添加订阅</LinkButton>}>{'添加后，节点会加上前缀写入 Surge' + (d.autoDefault.on ? '，并定时自动更新。' : '。')}</Empty></div>}
               </Section>
               <Section title="客户端订阅" note="复制链接或扫码导入" actions={<a class="small" href={href('clients')}>全部地址</a>}>
                 {d.targets.some(t => t.url) ? <div class="panel">{d.targets.filter(t => t.url).map(t => <ClientQuick key={t.id} t={t} />)}</div>

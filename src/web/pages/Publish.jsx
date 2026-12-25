@@ -6,7 +6,7 @@ import { PUBLISH_STATE } from '../lib/status.js';
 import { Button, Empty, Kpi, Loading, Notice, PageHead, Row, Section, ShowMore } from '../components/ui.jsx';
 import { confirmDialog } from '../components/overlay.jsx';
 
-const WHY = { 'profile-reloaded': '配置重载', 'engine-started': 'Surge 启动', cron: '每日定时', manual: '管理页手动', manually: '脚本手动运行', 'first-request': '首次请求', 'version-changed': '脚本更新' };
+const WHY = { 'profile-reloaded': '配置重载', 'engine-started': 'Surge 启动', cron: '每日定时', 'sub-update': '订阅定时更新', manual: '管理页手动', manually: '脚本手动运行', 'first-request': '首次请求', 'version-changed': '脚本更新' };
 const TABS = [['nodes', '未导出的节点'], ['groups', '策略组调整'], ['rules', '未导出的规则'], ['rulesets', '规则集调整'], ['approx', '近似转换'], ['other', '其他']];
 const REPORT_LIMIT = 50;
 const NONE = [];

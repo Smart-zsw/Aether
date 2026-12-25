@@ -19,6 +19,8 @@
       revision: 1, sections: Object.assign({}, opts.sections), resources: Object.assign({}, opts.resources),
     };
     const names = () => Object.keys(env.sections);
+    // 与 Surge 一致：每段有各自的 revision，只在这一段的内容变化时改变
+    const revisionOf = n => n + ':' + (hasOwn(env.sections, n) ? env.sections[n] : '');
     let flip = false;
     const reorder = v => Array.isArray(v) ? v.map(reorder) : v && typeof v === 'object'
       ? Object.fromEntries((flip ? Object.keys(v).reverse() : Object.keys(v)).map(k => [k, reorder(v[k])])) : v;
@@ -31,15 +33,15 @@
     G.$surge = { logbook: () => {} };
     G.$environment = opts.environment || { 'surge-build': '9999', 'surge-version': '6.12.0', system: 'macOS' };
     G.$httpAPI = (method, path, body, cb) => {
-      if (path === '/v1/profiles/sections') return cb({ sections: names().map(n => ({ section: n, lines: String(env.sections[n]).split('\n').length, revision: env.revision, editable: true, exists: true })) });
+      if (path === '/v1/profiles/sections') return cb({ sections: names().map(n => ({ section: n, lines: String(env.sections[n]).split('\n').length, revision: revisionOf(n), editable: true, exists: true })) });
       // 与 Surge 一致：配置中没有的段返回空内容，exists 为 false
-      if (path === '/v1/profiles/section' && method === 'GET') return cb({ content: hasOwn(env.sections, body.name) ? env.sections[body.name] : '', exists: hasOwn(env.sections, body.name), revision: env.revision });
+      if (path === '/v1/profiles/section' && method === 'GET') return cb({ content: hasOwn(env.sections, body.name) ? env.sections[body.name] : '', exists: hasOwn(env.sections, body.name), revision: revisionOf(body.name) });
       if (path === '/v1/profiles/section' && method === 'POST') {
-        if (body.revision != null && body.revision !== env.revision) return cb({ error: 'revision mismatch' });
+        if (body.revision != null && body.revision !== revisionOf(body.name)) return cb({ error: 'revision mismatch' });
         const changed = env.sections[body.name] !== body.content;
         env.sections[body.name] = body.content;
         if (changed) env.revision++;
-        return cb({ section: body.name, changed, revision: env.revision });
+        return cb({ section: body.name, changed, revision: revisionOf(body.name) });
       }
       // 与 Surge 一致：每次应答的策略组与成员字段的顺序不固定
       if (path === '/v1/policy_groups') return cb(shuffled(opts.groups ? opts.groups(env) : {}));
@@ -63,6 +65,12 @@
 
     const core = () => G.__AetherCore;
     env.asCron = () => { G.$script = { type: 'cron' }; return core().main(); };
+    /** 执行配置 [Script] 中的一条定时任务：只带这一行自己的参数。 */
+    env.asLine = async line => {
+      const m = /argument="([^"]*)"/.exec(line);
+      G.$argument = m ? m[1] : undefined;
+      try { await env.asCron(); } finally { G.$argument = opts.argument; }
+    };
     env.asEvent = name => { G.$script = { type: 'event' }; G.$event = { name }; return core().main(); };
     /**
      * 模拟一次 http-request 脚本调用，返回 $done 的参数。

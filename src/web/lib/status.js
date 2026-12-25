@@ -1,4 +1,5 @@
 /** 多个页面共用的状态文案。 */
+import { cronText } from '../../shared/cron.js';
 import { ago } from './format.js';
 
 /** 发布状态（接口中的 publish.state）→ [提示级别, 文案]。 */
@@ -9,8 +10,8 @@ export const pullText = t => t.pull
   ? '最近一次拉取：' + (t.pull.client ? t.pull.client + (t.pull.pinned ? '（地址参数指定）' : '（自动识别）') + '，' : '') + ago(t.pull.at)
   : '还没有客户端拉取过';
 
-/** 订阅的更新方式：最终是否每日自动更新，跟随全局默认时注明；s 为接口中的订阅摘要。 */
-export const autoUpdateText = s => (s.autoUpdate ? '每天 1:00 自动更新' : '手动更新') + (s.autoUpdateSetting == null ? '（跟随全局）' : '');
+/** 订阅的更新方式：自动更新的时间或手动更新；s 为接口中的订阅摘要。 */
+export const autoUpdateText = s => s.autoUpdate ? cronText(s.autoUpdate) + ' 自动更新' : '手动更新';
 
 /** 订阅的状态 → [提示级别, 文案]；s 为接口中的订阅摘要。 */
 export const subState = s => !s.enabled ? ['off', '已停用'] : s.error ? ['bad', '下载失败'] : !s.downloaded ? ['warn', '未下载'] : s.stale ? ['warn', '较久未更新'] : ['ok', '正常'];

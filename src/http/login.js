@@ -7,8 +7,11 @@ export function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-export function loginPage({ cssHref, iconHref, error, needCode }) {
-  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+/** iOS 聚焦字号小于 16px 的输入框时会放大页面，限制最大比例后不再自动放大，手动缩放不受影响。iPad 的 User-Agent 与 Mac 相同。 */
+export const viewport = ua => '<meta name="viewport" content="width=device-width,initial-scale=1' + (/iPhone|iPad|Macintosh/.test(ua || '') ? ',maximum-scale=1' : '') + '">';
+
+export function loginPage({ ua, cssHref, iconHref, error, needCode }) {
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' + viewport(ua) +
     '<meta name="color-scheme" content="light dark"><meta name="referrer" content="same-origin"><title>登录 · Aether</title>' +
     '<link rel="icon" href="' + esc(iconHref) + '"><link rel="stylesheet" href="' + esc(cssHref) + '"></head>' +
     '<body class="login-body"><main class="login">' +

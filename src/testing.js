@@ -6,6 +6,8 @@ import * as generate from './export/generate.js';
 import * as env from './runtime/env.js';
 import * as args from './runtime/args.js';
 import * as subs from './subscriptions/index.js';
+import * as schedule from './subscriptions/schedule.js';
+import * as cron from './shared/cron.js';
 import * as publish from './export/publish.js';
 import * as otp from './auth/otp.js';
 import { parseSubscription } from './nodes/parse/index.js';
@@ -16,5 +18,5 @@ import { renderFor } from './targets/gates.js';
 import { VERSION } from './version.js';
 
 export function api(extra) {
-  return Object.assign({ parseSubscription, surgeProxyToNode, detectRegion, renderFor, VERSION }, parse, registry, clashNodes, rules, generate, env, args, subs, publish, otp, extra);
+  return Object.assign({ parseSubscription, surgeProxyToNode, detectRegion, renderFor, VERSION }, parse, registry, clashNodes, rules, generate, env, args, subs, schedule, cron, publish, otp, extra);
 }

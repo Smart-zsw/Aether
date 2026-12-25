@@ -2,6 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { MODE, act } from '../lib/api.js';
 import { useFocusOnMount, useResource } from '../lib/hooks.js';
 import { ago, dateTime, groupSecret } from '../lib/format.js';
+import { CronInfo, CronInput, cronProblem } from '../components/CronInput.jsx';
 import { Button, Field, Loading, PageHead, Pill, Row, Section, Switch } from '../components/ui.jsx';
 import { CopyField, QrCode } from '../components/data.jsx';
 import { Dialog, confirmDialog } from '../components/overlay.jsx';
@@ -93,13 +94,29 @@ function PublicEntry({ d }) {
       <CopyField value={d.publicUrl} label="公网管理入口" />
       <div class="path-edit">
         <span class="path-affix">/aether/</span>
-        <input class="input mono" aria-label="入口路径" value={path} maxLength={64} spellcheck={false} onInput={e => setPath(e.currentTarget.value.trim())} />
+        <input class="input input-sm mono" aria-label="入口路径" value={path} maxLength={64} spellcheck={false} onInput={e => setPath(e.currentTarget.value.trim())} />
         <span class="path-affix">/</span>
         <Button size="sm" disabled={!path || path === current} onClick={() => apply('public-path', { path }, '入口路径将改为 /aether/' + path + '/。')}>保存路径</Button>
         <Button size="sm" variant="ghost" icon="refresh" onClick={() => apply('public-rotate', {}, '将生成新的随机路径。')}>随机生成</Button>
       </div>
       {error ? <div class="field-error" role="alert">{error}</div> : <div class="row-desc">路径可以自定义（4–64 位字母、数字、- 或 _），也可以随机生成；越难猜越安全。会话空闲 2 小时或登录 12 小时后失效，同一来源连续失败 5 次锁定 15 分钟。</div>}
     </div>
+  );
+}
+
+/** 订阅默认的自动更新：时间与开关。输入完（按回车或离开输入框）自动保存，写法有误时不保存。auto 为接口中的 autoDefault。 */
+function AutoUpdateRow({ auto }) {
+  const [cron, setCron] = useState(auto.cron);
+  const save = () => {
+    const expr = cron.trim();
+    if (expr !== auto.cron && !cronProblem(expr)) act('auto-update-default', { cron: expr });
+  };
+  return (
+    <Row wrap title="订阅默认自动更新" desc={auto.on ? <CronInfo id="st-cron" value={cron} offset={auto.offset} /> : '「跟随全局」的订阅只手动更新'}
+      end={<>
+        {auto.on && <CronInput id="st-cron" value={cron} onChange={setCron} onCommit={save} />}
+        <Switch ariaLabel="订阅默认自动更新" checked={auto.on} onChange={v => act('auto-update-default', { enabled: v })} />
+      </>} />
   );
 }
 
@@ -120,8 +137,7 @@ export function Settings() {
         <>
           <Section title="订阅与导出">
             <div class="panel">
-              <Row title="订阅默认每日自动更新" desc="设为「跟随全局」的订阅每天 1:00 自动更新，Surge 启动时补更到期的订阅；单独开启或关闭的订阅不受影响。机场的订阅链接只在短时间内有效、或要在网站上操作后才生效时，可以关闭，改为在需要时手动更新。"
-                end={<Switch ariaLabel="订阅默认每日自动更新" checked={d.autoUpdateDefault} onChange={v => act('auto-update-default', { enabled: v })} />} />
+              <AutoUpdateRow auto={d.autoDefault} />
               <Row title="导出含私钥的节点" desc="WireGuard 与 SSH 节点的配置包含私钥或登录密码，默认不导出给其他客户端。"
                 end={<Switch ariaLabel="导出含私钥的节点" checked={d.exportSecrets} onChange={v => act('secrets', { enabled: v })} />} />
             </div>
