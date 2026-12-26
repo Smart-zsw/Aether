@@ -111,7 +111,7 @@
     },
     async () => {
       // 添加订阅并写入 [Proxy]
-      ok((await act('sub-add', { name: 'Nebula', url: AIRPORT })).ok, '添加订阅');
+      ok((await act('sub-add', { name: 'Nebula', url: AIRPORT, website: '  https://nebula.example.com/#/home  ' })).ok, '添加订阅');
       const px = env.sections.Proxy;
       ok(/^Nebula \| 🇭🇰 香港 01 = trojan, hk1\.example\.com, 443/m.test(px) && !/剩余流量/.test(px) && !/老 SSR/.test(px) && /^HTTP-A = http/m.test(px),
         '节点带标识写入；信息条目与 Surge 不支持的节点不写入；原有节点保留');
@@ -121,6 +121,25 @@
       eq(env.sections.Proxy, px, '重复同步不产生重复行');
       const all = JSON.stringify([(await api('subs')).data, (await api('overview')).data, (await api('subs/' + subs()[0].id)).data, (await api('clients')).data]);
       ok(!/SECRET/.test(all), '接口不输出完整的机场订阅地址');
+    },
+    async () => {
+      const id = subs()[0].id;
+      const save = extra => act('sub-save', Object.assign({ id, name: 'Nebula' }, extra));
+      const detail = async () => (await api('subs/' + id)).data.website;
+      for (const bad of ['javascript:alert(1)', '//example.com', 'https://user@example.com', AIRPORT + '#/home']) {
+        ok(!(await save({ website: bad })).ok, '拒绝可执行链接、账户信息和误填的订阅地址');
+      }
+      eq(await detail(), 'https://nebula.example.com/#/home', '无效输入不覆盖原官网');
+      const next = 'http://portal.example.org:8080/account?lang=zh';
+      const gets = env.httpGets.length, api0 = G.$httpAPI;
+      let accessed = false;
+      G.$httpAPI = (...args) => { accessed = true; return api0(...args); };
+      try {
+        ok((await save({ website: next })).ok, '只改官网时保存成功');
+        eq((await api('subs')).data.subs[0].website, next, '列表保留官网端口和查询参数');
+        await save({ website: '' });
+      } finally { G.$httpAPI = api0; }
+      eq([await detail(), subs()[0].url, env.httpGets.length, accessed], ['', AIRPORT, gets, false], '修改与清空官网不影响订阅地址，不下载或同步配置');
     },
     async () => {
       // 下载身份「自动」的尝试顺序与停止条件

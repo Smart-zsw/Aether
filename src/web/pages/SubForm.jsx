@@ -26,13 +26,13 @@ function nameFromUrl(url) {
   return /^[\d.]+$/.test(host) ? '' : host.replace(/^(www|api|sub)\./, '').split('.')[0];
 }
 
-/** 批量添加的每一行：「名称 | 地址」或只有地址（以域名作名称）。 */
+/** 每行「名称 | 订阅地址 | 官网」，官网可省略；只有订阅地址时以域名作名称。 */
 function parseBatch(text) {
   return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
-    const i = l.indexOf('|');
-    const name = i > 0 ? l.slice(0, i).trim() : '';
-    const url = (i > 0 ? l.slice(i + 1) : l).trim();
-    return { name: name || nameFromUrl(url) || url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0], url };
+    const [first, second, ...rest] = l.split('|').map(v => v.trim());
+    const url = second ?? first;
+    const name = second == null ? '' : first;
+    return { name: name || nameFromUrl(url) || url.replace(/^https?:\/\//i, '').split(/[/?#]/)[0], url, website: rest.join('|'), line: l };
   });
 }
 
@@ -58,7 +58,7 @@ function AutoUpdateRow({ value, autoDefault, onChange }) {
 export function SubForm({ sub, autoDefault, onClose }) {
   const isNew = !sub;
   const [f, setF] = useState(() => ({
-    name: sub ? sub.name : '', url: '', uaPreset: sub ? sub.uaPreset : AUTO_UA, ua: sub ? sub.ua : '',
+    name: sub ? sub.name : '', url: '', website: sub?.website || '', uaPreset: sub ? sub.uaPreset : AUTO_UA, ua: sub ? sub.ua : '',
     tagMode: !sub || sub.tag == null ? 'default' : sub.tag === '' ? 'none' : 'custom', tag: sub && sub.tag ? sub.tag : '',
     autoUpdate: sub ? sub.autoUpdateSetting : null, enabled: sub ? sub.enabled : true,
     ...manualForm(sub && sub.manual),
@@ -80,12 +80,13 @@ export function SubForm({ sub, autoDefault, onClose }) {
     const failed = [];
     // 逐个添加，最后一个完成后再刷新页面数据
     for (const [i, it] of batchItems.entries()) {
-      const r = await act('sub-add', Object.assign({}, f, { name: it.name, url: it.url, tagMode: f.tagMode === 'custom' ? 'default' : f.tagMode }), { silent: true, refresh: i === batchItems.length - 1 });
+      const { name, url, website } = it;
+      const r = await act('sub-add', { name, url, website, autoUpdate: f.autoUpdate }, { silent: true, refresh: i === batchItems.length - 1 });
       if (!r.ok && !(r.data && r.data.id)) failed.push([it, r.message]);
     }
     if (failed.length) {
       // 只留下未添加的，修改后再次提交时不会重复添加
-      setBatch(failed.map(([it]) => it.name + ' | ' + it.url).join('\n'));
+      setBatch(failed.map(([it]) => it.line).join('\n'));
       setError(failed.map(([it, why]) => it.name + '：' + why).join('；'));
       toast('有 ' + failed.length + ' 个订阅未添加', 'bad');
     } else { toast('已添加 ' + batchItems.length + ' 个订阅'); onClose(); }
@@ -111,13 +112,13 @@ export function SubForm({ sub, autoDefault, onClose }) {
       {isNew && <div class="form-mode"><Segmented label="添加方式" value={mode} onChange={setMode} options={[['single', '单个添加'], ['batch', '批量添加']]} /></div>}
       {isNew && mode === 'batch' ? (
         <div class="form">
-          <Field label="订阅列表" id="sf-batch" full hint="每行一个：「名称 | 订阅地址」，或只填地址（以域名命名）。其余设置使用下方的默认值，添加后可逐个修改。">
+          <Field label="订阅列表" id="sf-batch" full hint="每行一个「名称 | 订阅地址 | 机场官网」，官网选填。也可只填订阅地址，以域名命名。">
             <textarea id="sf-batch" class="textarea" rows={7} value={batch} onInput={e => setBatch(e.currentTarget.value)}
-              placeholder={'Nebula | https://example.com/sub?token=…\nhttps://another.example.net/api/sub'} />
+              placeholder={'Nebula | https://example.com/sub?token=… | https://example.com\nhttps://another.example.net/api/sub'} />
           </Field>
           {batchItems.length > 0 && (
             <div class="full panel batch-preview">
-              {batchItems.map((it, i) => <Row key={i} title={it.name} desc={<span class="mono">{it.url}</span>} />)}
+              {batchItems.map((it, i) => <Row key={i} title={it.name} desc={<span class="mono">{it.url}{it.website && <><br />官网 {it.website}</>}</span>} />)}
             </div>
           )}
           <div class="full panel">{autoRow}</div>
@@ -129,6 +130,9 @@ export function SubForm({ sub, autoDefault, onClose }) {
         </Field>
         <Field label="名称" id="sf-name" full hint="用于区分机场，默认也作为节点名称的前缀">
           <input id="sf-name" class="input" value={f.name} maxLength={40} placeholder="例如 Nebula" onInput={e => set('name', e.currentTarget.value)} required />
+        </Field>
+        <Field label="机场官网（选填）" id="sf-website" full hint="填写后可从订阅列表和详情页打开官网。请勿填写含令牌的订阅地址。">
+          <input id="sf-website" class="input mono" type="url" value={f.website} placeholder="https://example.com" onInput={e => set('website', e.currentTarget.value)} />
         </Field>
         <details class="full disclosure" open={!isNew}>
           <summary><Icon name="chevronRight" size={14} />更多设置<span class="muted small">下载身份、机场标识、流量与到期、自动更新</span></summary>

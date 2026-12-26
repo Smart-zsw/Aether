@@ -47,12 +47,20 @@ function readCron(v) {
 function readSub(f, existing) {
   const name = str(f.name);
   const url = str(f.url);
+  const website = str(hasOwn(f, 'website') ? f.website : existing && existing.website);
   const uaPreset = str(f.uaPreset) || DEFAULT_UA_PRESET;
   const ua = str(f.ua);
   if (!name || BAD_NAME.test(name)) fail('名称不能为空，且不能包含 = , " 字符');
   if (name.length > 40) fail('名称最多 40 个字符');
   if (loadSubs().some(s => s.name === name && (!existing || s.id !== existing.id))) fail('已有同名订阅');
   if ((!existing || url) && !/^https?:\/\/\S+$/i.test(url)) fail('订阅地址需以 http:// 或 https:// 开头');
+  if (website) {
+    // 官网会完整显示。只允许 HTTP(S)，拒绝带账户信息的地址和误填的订阅链接。
+    const match = /^https?:\/\/(?:[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*|\[[\da-f:]+\])(?::(\d+))?(?:[/?#][^\s\\|]*)?$/iu.exec(website);
+    if (!match || Number(match[1]) > 65535) fail('请填写以 https:// 或 http:// 开头的完整机场官网地址');
+    const address = website.split('#')[0];
+    if ([url, existing && existing.url].some(u => u && u.split('#')[0] === address)) fail('请填写机场官网，勿填订阅地址');
+  }
   if (!isUaPreset(uaPreset)) fail('未知的下载身份');
   if (uaPreset === CUSTOM_UA && !ua) fail('选择“自定义”时需要填写 User-Agent');
   if (ua.length > 200 || /[\r\n]/.test(ua)) fail('User-Agent 无效');
@@ -64,7 +72,7 @@ function readSub(f, existing) {
     if (BAD_NAME.test(tag) || tag.length > 20) fail('机场标识最多 20 个字符，且不能包含 = , " 字符');
   }
   return {
-    name, url, uaPreset, ua: uaPreset === CUSTOM_UA ? ua : '', tag, manual: readManual(f),
+    name, url, website, uaPreset, ua: uaPreset === CUSTOM_UA ? ua : '', tag, manual: readManual(f),
     autoUpdate: f.autoUpdate === false ? false : typeof f.autoUpdate === 'string' ? readCron(f.autoUpdate) : null, enabled: f.enabled !== false,
   };
 }
@@ -168,8 +176,12 @@ const ACTIONS = {
     const v = readSub(f, s);
     const refetch = !!v.url && v.url !== s.url;
     if (!v.url) v.url = s.url;
+    // 仅修改官网时无需读取或改写 Surge 配置。manual 是表单中唯一的对象字段。
+    const websiteOnly = v.website !== (s.website || '') && Object.keys(v).every(k =>
+      k === 'website' || s[k] === v[k] || (k === 'manual' && JSON.stringify(s[k]) === JSON.stringify(v[k])));
     Object.assign(s, v);
     saveSubs(subs);
+    if (websiteOnly) return { ok: true, message: '已保存', log: ['订阅', '「' + s.name + '」的官网已修改'] };
     if (refetch) {
       const d = await fetchSub(s);
       if (d.error) { await syncSubs(); return { ok: false, message: '已保存，但新地址下载失败：' + d.error }; }

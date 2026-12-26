@@ -6,7 +6,7 @@ import { h } from 'preact';
 import {
   LayoutDashboard, Rss, Workflow, MonitorSmartphone, Send, Settings, Plus, RefreshCw, Copy, QrCode, Trash2, GripVertical, Pencil,
   ChevronLeft, ChevronRight, Check, TriangleAlert, Info, X, Menu, LogOut, Search, Sun, Moon, SunMoon,
-  History, ArrowRight, Server, Gauge, CalendarClock, Clock, Network, Ellipsis, Power, ArrowUp, ArrowDown,
+  History, ArrowRight, Server, Gauge, CalendarClock, Clock, Network, Ellipsis, Power, ArrowUp, ArrowDown, ExternalLink,
 } from 'lucide';
 
 const ICONS = {
@@ -15,7 +15,7 @@ const ICONS = {
   chevronLeft: ChevronLeft, chevronRight: ChevronRight, check: Check, warn: TriangleAlert, info: Info, x: X, menu: Menu,
   logout: LogOut, search: Search, sun: Sun, moon: Moon, auto: SunMoon,
   activity: History, arrowRight: ArrowRight, server: Server, gauge: Gauge, calendar: CalendarClock,
-  clock: Clock, nodes: Network, more: Ellipsis, power: Power, up: ArrowUp, down: ArrowDown,
+  clock: Clock, nodes: Network, more: Ellipsis, power: Power, up: ArrowUp, down: ArrowDown, external: ExternalLink,
 };
 
 export function Icon({ name, size = 16, label, stroke = 2 }) {

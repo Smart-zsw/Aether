@@ -62,7 +62,7 @@ function subSummary(s, infoKey, mix) {
   if (!mix && m.infoKey === infoKey) mix = m.mix;
   if (!mix) { const nodes = subData(s.id).nodes || []; mix = mixOf(nodes, nodeFacts(nodes, JSON.parse(infoKey))); }
   return Object.assign({}, mix, {
-    id: s.id, name: s.name, url: maskUrl(s.url), enabled: s.enabled !== false,
+    id: s.id, name: s.name, url: maskUrl(s.url), website: s.website || '', enabled: s.enabled !== false,
     autoUpdate: cron, autoUpdateSetting: s.autoUpdate,
     nodes: m.count, downloaded: m.downloaded, error: m.error, at: m.at, tryAt: m.tryAt,
     stale: !!cron && !!m.at && now() - m.at > STALE_DAYS * 86400 && now() > runAfter(cron, runAfter(cron, m.at)),

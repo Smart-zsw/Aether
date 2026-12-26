@@ -81,7 +81,7 @@ const action = body => call(ADM + 'api/action', { body: JSON.stringify(body), he
 
 async function seed() {
   for (const [name, url, extra] of [
-    ['Aurora', 'https://aurora.example.com/sub', {}],
+    ['Aurora', 'https://aurora.example.com/sub', { website: 'https://aurora.example.com/' }],
     ['Nebula', 'https://nebula.example.net/api/sub', { autoUpdate: false, uaPreset: 'v2rayn' }],
     ['Lumen', 'https://lumen.example.org/link', { tagMode: 'custom', tag: 'LM', manualTotal: '100', autoUpdate: '30 7,19 * * *' }],
     ['Orbit', 'https://orbit.example.org/surge', {}],

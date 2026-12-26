@@ -4,7 +4,7 @@ import { useResource } from '../lib/hooks.js';
 import { ago, daysLeft, expireText } from '../lib/format.js';
 import { Usage } from '../components/Usage.jsx';
 import { href, navigate, replace, useQuery } from '../lib/router.js';
-import { Button, Empty, Kpi, Loading, PageHead, Pill, Section, Switch } from '../components/ui.jsx';
+import { Button, Empty, Kpi, LinkButton, Loading, PageHead, Pill, Section, Switch } from '../components/ui.jsx';
 import { Menu, MenuItem, confirmDialog } from '../components/overlay.jsx';
 import { flagged } from '../lib/flags.js';
 import { autoUpdateText, subState } from '../lib/status.js';
@@ -75,9 +75,15 @@ function MixTags({ types, regions }) {
 
 const ratioOf = t => (t && t.total && t.used != null ? Math.min(1, t.used / t.total) : null);
 
+export function WebsiteLink({ s }) {
+  return <LinkButton size="sm" icon="external" href={s.website} target="_blank" rel="noopener noreferrer"
+    title={s.website} aria-label={'打开「' + s.name + '」官网（新标签页）'}>官网</LinkButton>;
+}
+
 /** 订阅卡片：整张可点击进入详情（由名称链接铺满卡片实现），开关与按钮单独响应。 */
 function SubCard({ s }) {
   const [level, text] = subState(s);
+  const update = autoUpdateText(s);
   return (
     <article class={'card' + (s.enabled ? '' : ' off')}>
       <div>
@@ -97,8 +103,12 @@ function SubCard({ s }) {
         <div class="card-traffic"><Usage t={s.traffic} /></div>
       </div>
       <div class="card-foot">
-        <span class="card-foot-meta">{s.at ? ago(s.at) + '更新' : '尚未成功更新'}，{autoUpdateText(s)}</span>
+        <span class="card-foot-meta">
+          <span>{s.at ? ago(s.at) + '更新' : '尚未成功更新'}</span>
+          <span title={update}>{update}</span>
+        </span>
         <div class="card-actions">
+          {s.website && <WebsiteLink s={s} />}
           <Button size="sm" icon="refresh" disabled={!s.enabled} onClick={() => act('sub-update', { id: s.id })}>更新</Button>
           <Menu button={{ size: 'sm', variant: 'ghost', title: '「' + s.name + '」的更多操作' }}>
             <MenuItem onClick={() => navigate('processing', 's.' + s.id)}>处理规则{s.ops ? '（' + s.ops + ' 条）' : ''}</MenuItem>

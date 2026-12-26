@@ -1,7 +1,8 @@
 /**
  * 订阅管理与节点流水线。
  *
- * 订阅：{id, name, url, uaPreset, ua, tag, manual, autoUpdate, useHosts, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
+ * 订阅：{id, name, url, website, uaPreset, ua, tag, manual, autoUpdate, useHosts, enabled, ops}，保存在 K.subs；manual 为手动设置的流量与到期。
+ * website 为可选的机场官网，仅用于管理页跳转。
  * tag 为机场标识（未设置时使用名称，空字符串表示不加），供全局规则「添加机场标识」使用。
  * autoUpdate 为 cron 表达式（单独设置的更新时间）、false（关闭）或 null（跟随设置中的全局默认），最终结果见 cronOf。
  * useHosts 为 false 时不写入订阅附带的节点专用解析（见 usesHosts）。

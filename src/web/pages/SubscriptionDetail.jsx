@@ -10,7 +10,7 @@ import { Menu, MenuItem } from '../components/overlay.jsx';
 import { flagged } from '../lib/flags.js';
 import { autoUpdateText, subState } from '../lib/status.js';
 import { SubForm } from './SubForm.jsx';
-import { removeSub } from './Subscriptions.jsx';
+import { removeSub, WebsiteLink } from './Subscriptions.jsx';
 
 const FORMAT = {
   clash: 'Clash YAML', 'sing-box': 'sing-box JSON', 'surge-profile': 'Surge 写法的完整配置', 'quantumult-x-profile': 'Quantumult X 完整配置',
@@ -124,7 +124,7 @@ export function SubscriptionDetail({ id }) {
             <Kpi label="已用流量" value={usage.ratio == null ? '未知' : Math.round(usage.ratio * 100) + '%'} icon="gauge" note={usage.text} kind={usage.level} />
             <Kpi label="最近成功更新" value={s.at ? ago(s.at) : '—'} icon="clock" note={s.at ? dateTime(s.at) : '尚未成功下载'} />
           </div>
-          <Section title="订阅设置">
+          <Section title="订阅设置" actions={s.website && <WebsiteLink s={s} />}>
             <div class="panel">
               <Row label="流量与到期" end={<Button size="sm" onClick={() => setEditing(true)}>修改</Button>}><Usage t={s.traffic} /></Row>
               <Row label="识别的格式">{formatName(s.format)}</Row>
